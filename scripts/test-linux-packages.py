@@ -72,6 +72,10 @@ def extract_rpm(archive, destination):
             path.write_bytes(data[position:position + size])
             # 只保留"可执行 / 不可执行"的常规权限，不照抄归档里的组/其他写位。
             path.chmod(0o755 if mode & stat.S_IXUSR else 0o644)
+        elif stat.S_ISLNK(mode) and relative.parts[:3] == ("usr", "lib", ".build-id"):
+            # rpmbuild 可能生成 /usr/lib/.build-id 的 ELF 校验链接；它们对运行程序没有作用，
+            # 测试沙盒里不创建，也不会影响后续文件校验。
+            pass
         else:
             raise ValueError("RPM 存在未预期的特殊文件。")
         position = (position + size + 3) & ~3

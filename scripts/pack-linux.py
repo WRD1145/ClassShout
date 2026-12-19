@@ -91,7 +91,8 @@ def build(app, version, output, tool, architecture, reuse=None):
         rpm = state / "rpm"
         rpm.mkdir()
         specification = state / "package.spec"
-        write(specification, f"""Name: {package}
+        write(specification, f"""%define _build_id_links none
+Name: {package}
 Version: {version}
 Release: 1
 Summary: {summary}
