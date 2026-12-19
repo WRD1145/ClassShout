@@ -10,7 +10,7 @@ namespace ClassShout.Core.Remote;
 public sealed record UpdateFile(string Path, string Sha256, bool Executable);
 public sealed record DesktopUpdateManifest(int Format, string AppId, string Version, string Runtime, string EntryPoint, UpdateFile[] Files);
 public sealed record DesktopUpdateRequest(string Payload, string Target, string AppId, string Version, int ParentId,
-    long ParentStartTicks, string ResultPath, bool Restart = true);
+    long ParentStartTicks, string ResultPath, bool Restart = true, string[]? Arguments = null);
 
 /// <summary>桌面更新包：先验证和暂存，再由暂存目录中的新程序等待旧进程退出后替换。</summary>
 public static class DesktopUpdate
@@ -168,8 +168,12 @@ public static class DesktopUpdate
         var probe = Path.Combine(target, ".classshout-write-" + Guid.NewGuid().ToString("N"));
         File.WriteAllText(probe, ""); File.Delete(probe);
         using var parent = Process.GetCurrentProcess();
+        // 服务器可能靠 --urls 等命令行参数启动；桌面端仍按原行为不带参数重启。
+        var arguments = appId == "server"
+            ? Environment.GetCommandLineArgs().Skip(1).ToArray()
+            : null;
         var request = new DesktopUpdateRequest(payload, Path.GetFullPath(target), appId, version, parent.Id,
-            parent.StartTime.ToUniversalTime().Ticks, ResultPath);
+            parent.StartTime.ToUniversalTime().Ticks, ResultPath, Restart: true, Arguments: arguments);
         var requestPath = Path.Combine(Path.GetDirectoryName(payload)!, "request.json");
         File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json));
         var start = new ProcessStartInfo(SafePath(payload, manifest.EntryPoint)) { UseShellExecute = false, WorkingDirectory = payload };
@@ -209,8 +213,8 @@ public static class DesktopUpdate
             }
             Apply(request);
             WriteResult(request.ResultPath, $"更新成功：v{request.Version}");
-            if (request.Restart) Process.Start(new ProcessStartInfo(Path.Combine(request.Target, ReadManifest(request.Payload, appId, request.Version).EntryPoint))
-                { UseShellExecute = true, WorkingDirectory = request.Target })?.Dispose();
+            if (request.Restart)
+                Process.Start(RestartInfo(request.Target, ReadManifest(request.Payload, appId, request.Version).EntryPoint, request.Arguments))?.Dispose();
         }
         catch (Exception ex)
         {
@@ -224,12 +228,33 @@ public static class DesktopUpdate
                 {
                     var entry = EntryName(appId);
                     if (OperatingSystem.IsWindows()) entry += ".exe";
-                    try { Process.Start(new ProcessStartInfo(Path.Combine(request.Target, entry)) { UseShellExecute = true, WorkingDirectory = request.Target })?.Dispose(); }
+                    try { Process.Start(RestartInfo(request.Target, entry, request.Arguments))?.Dispose(); }
                     catch (Exception restartError) { Console.Error.WriteLine("恢复启动失败：" + restartError.Message); }
                 }
             }
         }
         return true;
+    }
+
+    private static ProcessStartInfo RestartInfo(string target, string entry, string[]? arguments)
+    {
+        var start = new ProcessStartInfo(Path.Combine(target, entry))
+        {
+            // 没有额外参数时保留桌面端原有的 ShellExecute 行为；有参数时直接启动，
+            // 保证服务器使用原来的 --urls 等启动参数。
+            UseShellExecute = arguments is null,
+            WorkingDirectory = target,
+        };
+
+        if (arguments is not null)
+        {
+            foreach (var argument in arguments)
+            {
+                start.ArgumentList.Add(argument);
+            }
+        }
+
+        return start;
     }
 
     /// <summary>仅覆盖清单文件；失败回滚已替换的文件，用户数据始终不在更新清单中。</summary>
