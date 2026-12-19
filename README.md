@@ -10,4 +10,6 @@
 
 发布页同时提供 x64 与 ARM64：Windows 和 Linux 都包含教师端、教室端与中继服务器，Android 为教师端 APK。
 
+中继服务器登录管理控制台后，可在「更新」页检查并应用对应系统/架构的新版本。
+
 [使用文档](https://docs.wrd1145.top/) · [反馈问题](https://github.com/WRD1145/ClassShout/issues) · [MIT 许可证](LICENSE)

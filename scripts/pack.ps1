@@ -848,6 +848,27 @@ $LaunchHint
         }
     }
 
+    # 中继服务器没有安装器，但同样提供内置更新包：用一次干净的自包含发布生成，
+    # 绝不能用 dist\windows\server——那份是带 runtime\ 的便携布局，且运行时目录不允许进更新包。
+    $serverUpdateDir = Join-Path $OutputRoot 'update-payload-server'
+    Remove-Item $serverUpdateDir -Recurse -Force -ErrorAction SilentlyContinue
+    & dotnet publish 'src\ClassShout.RelayServer\ClassShout.RelayServer.csproj' -c $Configuration -r $Runtime `
+        --self-contained=true -p:DebugType=embedded -p:EmbedAllSources=true @versionArgs -o $serverUpdateDir --nologo -v q
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Windows 服务器更新内容发布失败。'
+    }
+    Get-ChildItem $serverUpdateDir -File |
+        Where-Object { $_.Extension -in '.config', '.pdb' } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    Sign-ReleaseWindowsFiles -Directory $serverUpdateDir
+    & python -X utf8 (Join-Path $PSScriptRoot 'create-update-package.py') --source $serverUpdateDir `
+        --output (Join-Path $releaseOut "ClassShout.RelayServer-$Runtime-update.zip") `
+        --app server --version $version --runtime $Runtime
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Windows 服务器更新包生成失败。'
+    }
+    Remove-Item $serverUpdateDir -Recurse -Force
+
     # APK 的文件名本来就是最终附件名（含版本号），直接沿用
     Get-ChildItem $androidOut -Filter '*.apk' -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item $_.FullName (Join-Path $releaseOut $_.Name) -Force

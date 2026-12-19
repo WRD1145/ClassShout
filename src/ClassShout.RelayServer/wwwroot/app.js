@@ -4,6 +4,7 @@
 
 let authToken = null;
 let currentUser = null;
+let serverUpdatePageUrl = '';
 
 /* ---------- 基础请求 ---------- */
 
@@ -1570,7 +1571,7 @@ async function revokeHeadTeacherBinding(uuid, userId, userName, classroomName) {
 
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  ['overview', 'classrooms', 'users', 'bindings', 'settings', 'help'].forEach(t => {
+  ['overview', 'classrooms', 'users', 'bindings', 'settings', 'update', 'help'].forEach(t => {
     document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
   });
 }
@@ -1614,6 +1615,113 @@ async function saveTelemetrySetting(enabled) {
   }
 }
 
+/* ---------- 更新 ---------- */
+
+function setServerUpdateBusy(busy) {
+  for (const id of ['checkServerUpdate', 'applyServerUpdate', 'openServerUpdatePage']) {
+    const button = document.getElementById(id);
+    if (button) button.disabled = busy;
+  }
+}
+
+async function checkServerUpdate() {
+  const status = document.getElementById('updateStatus');
+  const result = document.getElementById('updateResult');
+  const latest = document.getElementById('updateLatest');
+  const notes = document.getElementById('updateNotes');
+  const apply = document.getElementById('applyServerUpdate');
+  const openPage = document.getElementById('openServerUpdatePage');
+  const mirror = document.getElementById('updateMirror');
+
+  if (status) status.textContent = '正在检查更新…';
+  if (result) result.classList.add('hidden');
+  if (apply) apply.classList.add('hidden');
+  if (openPage) openPage.classList.add('hidden');
+  if (mirror) mirror.textContent = '';
+  serverUpdatePageUrl = '';
+  setServerUpdateBusy(true);
+
+  try {
+    const data = await apiJson('/api/console/update/check', { method: 'POST' });
+    if (!data) throw new Error('服务器没有返回检查结果。');
+
+    if (data.currentVersion) {
+      const current = document.getElementById('updateCurrentVersion');
+      if (current) current.textContent = data.currentVersion;
+    }
+    if (data.runtime) {
+      const runtime = document.getElementById('updateRuntime');
+      if (runtime) runtime.textContent = '（' + data.runtime + '）';
+    }
+
+    if (!data.ok) {
+      if (status) status.textContent = data.error || '检查更新失败。';
+      return;
+    }
+
+    if (!data.hasUpdate) {
+      if (status) status.textContent = '当前已是最新版本。';
+      return;
+    }
+
+    if (status) status.textContent = '发现新版本 v' + data.latestVersion + '（当前 v' + data.currentVersion + '）。';
+    if (latest) latest.textContent = '最新版本 v' + data.latestVersion;
+    if (notes) {
+      notes.textContent = data.notes || '';
+      notes.classList.toggle('hidden', !data.notes);
+    }
+    if (result) result.classList.remove('hidden');
+    if (mirror) mirror.textContent = data.mirrorLabel ? '本次检查使用的镜像：' + data.mirrorLabel : '';
+
+    if (typeof data.pageUrl === 'string' && /^https?:\/\//i.test(data.pageUrl)) {
+      serverUpdatePageUrl = data.pageUrl;
+      if (openPage) openPage.classList.remove('hidden');
+    }
+
+    if (data.canApply) {
+      if (apply) apply.classList.remove('hidden');
+    } else if (data.applyHint && status) {
+      status.textContent += ' ' + data.applyHint;
+    }
+  } catch (e) {
+    if (status) status.textContent = '检查更新失败：' + e.message;
+  } finally {
+    setServerUpdateBusy(false);
+  }
+}
+
+async function applyServerUpdate() {
+  const status = document.getElementById('updateStatus');
+  const apply = document.getElementById('applyServerUpdate');
+  const check = document.getElementById('checkServerUpdate');
+
+  if (!window.confirm('下载并应用更新？服务器会重启，所有已登录会话需要重新登录。')) {
+    return;
+  }
+
+  if (status) status.textContent = '正在下载并校验更新包，可能需要几分钟…';
+  if (apply) apply.classList.add('hidden');
+  setServerUpdateBusy(true);
+
+  try {
+    const data = await apiJson('/api/console/update/apply', { method: 'POST' });
+    if (!data || !data.ok) {
+      throw new Error((data && data.error) || '更新失败。');
+    }
+
+    if (status) status.textContent = data.message || '更新程序已启动，服务器即将重启。';
+    if (check) check.classList.add('hidden');
+    setTimeout(() => {
+      if (status) status.textContent = '服务器正在重启；请稍后刷新页面并重新登录。';
+    }, 2000);
+  } catch (e) {
+    if (status) {
+      status.textContent = '更新请求未完成：' + e.message + '。服务器可能正在重启，请稍后刷新确认版本。';
+    }
+    setServerUpdateBusy(false);
+  }
+}
+
 async function loadOverview() {
   const data = await apiJson('/api/console/overview');
   const stats = [
@@ -1645,6 +1753,8 @@ async function loadOverview() {
     meta.textContent = '服务器版本 ' + (data.version || '未知') +
                        ' · 服务器时间 ' + fmtTime(data.serverTime);
   }
+  const updateCurrent = document.getElementById('updateCurrentVersion');
+  if (updateCurrent) updateCurrent.textContent = data.version || '未知';
 }
 
 /* ---------- 教室 ---------- */
@@ -2460,6 +2570,12 @@ const actions = {
   login: () => doLogin(),
   logout: () => doLogout(),
   tab: (el) => showTab(el.dataset.tab),
+
+  'check-server-update': () => checkServerUpdate(),
+  'apply-server-update': () => applyServerUpdate(),
+  'open-server-update-page': () => {
+    if (serverUpdatePageUrl) window.open(serverUpdatePageUrl, '_blank', 'noopener');
+  },
 
   grant: (el) => openGrant(el.dataset.uuid, el.dataset.name),
   'delete-classroom': (el) => deleteClassroom(el.dataset.uuid, el.dataset.name),

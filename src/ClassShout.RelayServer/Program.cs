@@ -24,6 +24,13 @@ using Sentry.Extensions.Logging;
 //  详见 README 的「为什么不是真正的 Webhook」。
 // ============================================================================
 
+// 内置更新：当前进程可能是被旧版本通过 --apply-update 启动的更新进程。
+// 它只需要替换文件并拉起新服务器，绝不能继续进入下面的服务器初始化流程。
+if (DesktopUpdate.TryHandleArguments(args, "server", out var updateExit))
+{
+    return updateExit;
+}
+
 // 服务器配置（管理员账号）单独一个文件：它的敏感级别与生命周期都和业务数据不同，
 // 而运维最常做的事就是"翻出管理员口令"，让它有一个固定且好找的位置。
 var configPath = Environment.GetEnvironmentVariable("CLASSSHOUT_CONFIG")
@@ -2236,6 +2243,50 @@ static string ReadServerVersion()
 }
 
 var serverVersion = ReadServerVersion();
+
+/// <summary>检查服务器是否有新版本；会同时询问内置镜像，选一个带本平台更新包的结果。</summary>
+app.MapPost("/api/console/update/check", async (
+    [FromHeader(Name = RelayPaths.AuthTokenHeader)] string? authToken,
+    CancellationToken cancellationToken) =>
+{
+    if (!userSessions.IsAdminSession(authToken))
+    {
+        return Results.Unauthorized();
+    }
+
+    var result = await ServerUpdate.CheckAsync(serverVersion, cancellationToken);
+    return Results.Ok(result);
+});
+
+/// <summary>下载、校验并应用服务器更新。成功后由更新进程等待本进程退出，再替换文件并重启。</summary>
+app.MapPost("/api/console/update/apply", async (
+    [FromHeader(Name = RelayPaths.AuthTokenHeader)] string? authToken,
+    IHostApplicationLifetime lifetime) =>
+{
+    if (!userSessions.IsAdminSession(authToken))
+    {
+        return Results.Unauthorized();
+    }
+
+    var result = await ServerUpdate.DownloadAndLaunchAsync(serverVersion, CancellationToken.None);
+    if (!result.Ok)
+    {
+        return Results.Json(
+            new { error = result.Message },
+            statusCode: StatusCodes.Status409Conflict);
+    }
+
+    logger.LogWarning("管理员已触发服务器更新到 v{Version}，服务器即将重启。", result.Version);
+
+    // 先把响应交给浏览器，再退出当前进程；更新进程会等本 PID 退出后替换文件并拉起新服务器。
+    _ = Task.Run(async () =>
+    {
+        await Task.Delay(750).ConfigureAwait(false);
+        lifetime.StopApplication();
+    });
+
+    return Results.Ok(new { ok = true, message = result.Message, version = result.Version });
+});
 
 app.MapGet("/api/console/overview", ([FromHeader(Name = RelayPaths.AuthTokenHeader)] string? authToken) =>
 {

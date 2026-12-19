@@ -29,7 +29,11 @@ def validate_entrypoint(path: Path, runtime: str):
 def create(source: Path, output: Path, app: str, version: str, runtime: str):
     if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", version):
         raise ValueError("更新版本必须为四段数字。")
-    entry = "ClassShout.Classroom" if app == "classroom" else "ClassShout.Teacher.Desktop"
+    entry = {
+        "classroom": "ClassShout.Classroom",
+        "teacher": "ClassShout.Teacher.Desktop",
+        "server": "ClassShout.RelayServer",
+    }[app]
     if runtime.startswith("win-"):
         entry += ".exe"
     if not (source / entry).is_file() or not (source / "ClassShout.Core.dll").is_file():
@@ -43,9 +47,12 @@ def create(source: Path, output: Path, app: str, version: str, runtime: str):
         if not path.is_file():
             continue
         relative = path.relative_to(source).as_posix()
-        if relative.split("/")[0].lower() in {"logs", "plugins", "plugin-data", "data", "config", "runtime"}:
+        if relative.split("/")[0].lower() in {"logs", "plugins", "plugin-data", "data", "config", "runtime", "relay-schedule-audio"}:
             raise ValueError("更新包只能来自干净的自包含发布物。")
-        if path.name in {"bells.json", "classroom.json", "teacher.json", "appearance.json", "relay-config.json", "classshout-update.json"}:
+        if path.name in {"bells.json", "classroom.json", "teacher.json", "appearance.json", "relay-config.json",
+                          "relay-users.json", "relay-state.json", "relay-bindings.json", "relay-shares.json",
+                          "relay-rosters.json", "relay-classroom-rosters.json", "relay-schedule.json",
+                          "classshout-update.json"}:
             raise ValueError("更新包不得包含用户设置或旧清单。")
         executable = path.name == entry or bool(path.stat().st_mode & stat.S_IXUSR)
         files.append(dict(path=relative, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), executable=executable))
@@ -63,7 +70,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--app", choices=["teacher", "classroom"], required=True)
+    parser.add_argument("--app", choices=["teacher", "classroom", "server"], required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--runtime", choices=["win-x64", "win-arm64", "linux-x64", "linux-arm64"], required=True)
     args = parser.parse_args()

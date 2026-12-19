@@ -17,11 +17,27 @@ public static class DesktopUpdate
 {
     public const string ManifestName = "classshout-update.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] Protected = ["logs", "plugins", "plugin-data", "runtime", "config", "data"];
-    private static readonly string[] Settings = ["bells.json", "appearance.json", "classroom.json", "teacher.json", "updates.json", "relay-config.json", "relay-users.json"];
+    private static readonly string[] Protected = ["logs", "plugins", "plugin-data", "runtime", "config", "data", "relay-schedule-audio"];
+    private static readonly string[] Settings = ["bells.json", "appearance.json", "classroom.json", "teacher.json", "updates.json", "relay-config.json", "relay-users.json", "relay-state.json", "relay-bindings.json", "relay-shares.json", "relay-rosters.json", "relay-classroom-rosters.json", "relay-schedule.json"];
     public static string Runtime => $"{(OperatingSystem.IsWindows() ? "win" : "linux")}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
-    public static string AssetName(string appId) => $"ClassShout.{(appId == "classroom" ? "Classroom" : "Teacher")}-{Runtime}-update.zip";
+    public static string AssetName(string appId) => $"ClassShout.{ProductName(appId)}-{Runtime}-update.zip";
     public static string ResultPath => Path.Combine(LocalSettings.Directory, "desktop-update-result.txt");
+
+    private static string ProductName(string appId) => appId switch
+    {
+        "classroom" => "Classroom",
+        "teacher" => "Teacher",
+        "server" => "RelayServer",
+        _ => throw new InvalidDataException("未知应用。"),
+    };
+
+    private static string EntryName(string appId) => appId switch
+    {
+        "classroom" => "ClassShout.Classroom",
+        "teacher" => "ClassShout.Teacher.Desktop",
+        "server" => "ClassShout.RelayServer",
+        _ => throw new InvalidDataException("未知应用。"),
+    };
 
     private static void WriteResult(string path, string message)
     {
@@ -93,7 +109,7 @@ public static class DesktopUpdate
         if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new InvalidDataException("更新清单过大。");
         var manifest = JsonSerializer.Deserialize<DesktopUpdateManifest>(File.ReadAllText(path), Json)
             ?? throw new InvalidDataException("更新清单为空。");
-        var entry = appId switch { "classroom" => "ClassShout.Classroom", "teacher" => "ClassShout.Teacher.Desktop", _ => throw new InvalidDataException("未知应用。") };
+        var entry = EntryName(appId);
         if (OperatingSystem.IsWindows()) entry += ".exe";
         if (manifest.Format != 1 || manifest.AppId != appId || manifest.Version != version || manifest.Runtime != Runtime
             || !Regex.IsMatch(manifest.Version, @"^\d+\.\d+\.\d+\.\d+$") || manifest.EntryPoint != entry
@@ -206,7 +222,7 @@ public static class DesktopUpdate
                 WriteResult(request.ResultPath, message);
                 if (request.Restart)
                 {
-                    var entry = appId == "classroom" ? "ClassShout.Classroom" : "ClassShout.Teacher.Desktop";
+                    var entry = EntryName(appId);
                     if (OperatingSystem.IsWindows()) entry += ".exe";
                     try { Process.Start(new ProcessStartInfo(Path.Combine(request.Target, entry)) { UseShellExecute = true, WorkingDirectory = request.Target })?.Dispose(); }
                     catch (Exception restartError) { Console.Error.WriteLine("恢复启动失败：" + restartError.Message); }

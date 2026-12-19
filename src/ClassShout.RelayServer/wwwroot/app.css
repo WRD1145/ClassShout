@@ -245,6 +245,19 @@ textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border
   margin: 6px 0 10px;
 }
 
+.update-notes {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--on-surface-variant);
+  background: var(--surface-container-high);
+  border-radius: var(--shape-sm);
+  padding: 12px;
+  margin: 10px 0;
+}
+
 
 /* 表格里那种「还有个更大的数」的小字：说的是绑定数，与在线数不是一回事 */
 .muted-inline {

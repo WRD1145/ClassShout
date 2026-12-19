@@ -17,10 +17,12 @@ import time
 import zipfile
 
 
-def probe(executable, state):
+def probe(executable, state, extra_env=None):
     state.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
     environment.update(CLASSSHOUT_DATA_DIR=str(state / "data"), APPIMAGE_EXTRACT_AND_RUN="1")
+    if extra_env:
+        environment.update(extra_env)
     log_path = state / "startup.log"
     with log_path.open("w") as log:
         process = subprocess.Popen([str(executable)], env=environment, stdout=log, stderr=log, start_new_session=True)
@@ -134,6 +136,11 @@ APPS = {
         "assembly": "ClassShout.Teacher.Desktop",
         "preserved": "teacher.json",
     },
+    "server": {
+        "product": "ClassShout.RelayServer",
+        "assembly": "ClassShout.RelayServer",
+        "preserved": "relay-config.json",
+    },
 }
 
 
@@ -144,25 +151,31 @@ def main(directory, architecture, app):
     assembly = info["assembly"]
     package = f"classshout-{app}"
     preserved = info["preserved"]
+    runtime_env = {"ASPNETCORE_URLS": "http://127.0.0.1:0"} if app == "server" else None
     with tempfile.TemporaryDirectory(prefix="cs-linux-package-test-") as folder:
         root = Path(folder)
         tar = root / "tar"
         with tarfile.open(directory / f"{product}.tar.gz") as archive:
             extract_tar_safely(archive, tar)
-        probe(tar / f"{info['product']}/{assembly}", root / "tar-state")
-        for kind in ("deb", "rpm"):
-            destination = root / kind
-            destination.mkdir()
-            if kind == "deb":
-                subprocess.run(["dpkg-deb", "-x", str(directory / f"{product}.deb"), str(destination)], check=True)
-            else:
-                extract_rpm(directory / f"{product}.rpm", destination)
-            install = destination / "opt" / package
-            assert (install / "classshout-package-manager").read_text().strip() == kind
-            assert (destination / f"usr/share/applications/{package}.desktop").is_file()
-            assert (destination / f"usr/bin/{package}").stat().st_mode & stat.S_IXUSR
-            probe(install / assembly, root / f"{kind}-state")
-        probe(directory / f"{product}.AppImage", root / "appimage-state")
+        tar_root = tar / info["product"]
+        if app == "server":
+            (tar_root / preserved).write_text(json.dumps(
+                {"AdminUsername": "admin", "AdminPassword": "test-only-password", "TelemetryEnabled": False}))
+        probe(tar_root / assembly, root / "tar-state", runtime_env)
+        if app != "server":
+            for kind in ("deb", "rpm"):
+                destination = root / kind
+                destination.mkdir()
+                if kind == "deb":
+                    subprocess.run(["dpkg-deb", "-x", str(directory / f"{product}.deb"), str(destination)], check=True)
+                else:
+                    extract_rpm(directory / f"{product}.rpm", destination)
+                install = destination / "opt" / package
+                assert (install / "classshout-package-manager").read_text().strip() == kind
+                assert (destination / f"usr/share/applications/{package}.desktop").is_file()
+                assert (destination / f"usr/bin/{package}").stat().st_mode & stat.S_IXUSR
+                probe(install / assembly, root / f"{kind}-state")
+            probe(directory / f"{product}.AppImage", root / "appimage-state")
         payload = root / "payload"
         with zipfile.ZipFile(directory / f"{product}-update.zip") as archive:
             extract_zip_safely(archive, payload)
@@ -176,18 +189,23 @@ def main(directory, architecture, app):
         target = root / "old-install"
         target.mkdir()
         (target / assembly).write_text("旧入口占位")
-        (target / preserved).write_text("保留本机配置")
+        preserved_content = (
+            json.dumps({"AdminUsername": "admin", "AdminPassword": "test-only-password", "TelemetryEnabled": False})
+            if app == "server" else "保留本机配置")
+        (target / preserved).write_text(preserved_content)
         result = root / "update-result.txt"
         request = root / "request.json"
         request.write_text(json.dumps(dict(payload=str(payload), target=str(target), appId=app, version=manifest["version"],
             parentId=0, parentStartTicks=0, resultPath=str(result), restart=True)))
         environment = os.environ.copy()
         environment["CLASSSHOUT_DATA_DIR"] = str(root / "updated-state")
+        if runtime_env:
+            environment.update(runtime_env)
         restarted = []
         try:
             subprocess.run([str(payload / assembly), "--apply-update", str(request)], env=environment, check=True, timeout=90)
             assert "更新成功" in result.read_text()
-            assert (target / preserved).read_text() == "保留本机配置"
+            assert (target / preserved).read_text() == preserved_content
             for item in Path("/proc").iterdir():
                 if not item.name.isdigit():
                     continue
@@ -206,13 +224,13 @@ def main(directory, architecture, app):
                     os.kill(pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-        print(f"[通过] 更新包实际覆盖、保留配置并启动；{info['product']} 五种 Linux 产物验收通过。", flush=True)
+        print(f"[通过] 更新包实际覆盖、保留配置并启动；{info['product']} Linux 产物验收通过。", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--architecture", choices=["x64", "arm64"], default="arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x64")
-    parser.add_argument("--app", choices=["classroom", "teacher"], default="classroom")
+    parser.add_argument("--app", choices=["classroom", "teacher", "server"], default="classroom")
     options = parser.parse_args()
     main(options.directory, options.architecture, options.app)

@@ -308,6 +308,7 @@ jobs:
           python3 scripts/pack-linux.py --app classroom --architecture "${{ matrix.architecture }}" --version "$RELEASE_VERSION" --appimagetool "$RUNNER_TEMP/appimagetool.AppImage"
           python3 scripts/pack-linux.py --app teacher --architecture "${{ matrix.architecture }}" --version "$RELEASE_VERSION" --appimagetool "$RUNNER_TEMP/appimagetool.AppImage"
           dotnet publish src/ClassShout.RelayServer -c Release -f net10.0 -r linux-${{ matrix.architecture }} --self-contained=true -p:Version="$RELEASE_VERSION" -o dist/linux-native/ClassShout.RelayServer
+          python3 scripts/create-update-package.py --source dist/linux-native/ClassShout.RelayServer --output dist/linux-native/release/ClassShout.RelayServer-linux-${{ matrix.architecture }}-update.zip --app server --version "$RELEASE_VERSION" --runtime "linux-${{ matrix.architecture }}"
           tar -czf dist/linux-native/release/ClassShout.RelayServer-linux-${{ matrix.architecture }}.tar.gz -C dist/linux-native ClassShout.RelayServer
           cd dist/linux-native/release
           sha256sum -- * | grep -v '  SHA256SUMS.txt$' > ../checksums.tmp
@@ -315,7 +316,7 @@ jobs:
       - name: 验收所有 Linux 格式
         if: github.event.inputs.run_tests == 'true'
         run: |
-          for app in classroom teacher; do
+          for app in classroom teacher server; do
             dbus-run-session -- xvfb-run -a python3 scripts/test-linux-packages.py dist/linux-native/release --app "$app" --architecture "${{ matrix.architecture }}"
           done
       - name: Ubuntu 实际安装 deb
@@ -425,9 +426,9 @@ jobs:
           for arch in x64 arm64; do
             for f in "ClassShout.Classroom-win-$arch.zip" "ClassShout.Teacher-win-$arch.zip" "ClassShout.RelayServer-win-$arch.zip" \
                      "ClassShout.Classroom-win-$arch-setup.exe" "ClassShout.Teacher-win-$arch-setup.exe" \
-                     "ClassShout.Classroom-win-$arch-update.zip" "ClassShout.Teacher-win-$arch-update.zip" \
+                     "ClassShout.Classroom-win-$arch-update.zip" "ClassShout.Teacher-win-$arch-update.zip" "ClassShout.RelayServer-win-$arch-update.zip" \
                      "ClassShout.Classroom-linux-$arch.tar.gz" "ClassShout.Teacher-linux-$arch.tar.gz" "ClassShout.RelayServer-linux-$arch.tar.gz" \
-                     "ClassShout.Classroom-linux-$arch-update.zip" "ClassShout.Teacher-linux-$arch-update.zip" \
+                     "ClassShout.Classroom-linux-$arch-update.zip" "ClassShout.Teacher-linux-$arch-update.zip" "ClassShout.RelayServer-linux-$arch-update.zip" \
                      "ClassShout.Classroom-linux-$arch.AppImage" "ClassShout.Teacher-linux-$arch.AppImage" \
                      "ClassShout.Classroom-linux-$arch.deb" "ClassShout.Teacher-linux-$arch.deb" \
                      "ClassShout.Classroom-linux-$arch.rpm" "ClassShout.Teacher-linux-$arch.rpm"; do

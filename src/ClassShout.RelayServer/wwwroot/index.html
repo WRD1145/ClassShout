@@ -256,6 +256,7 @@
     <button class="tab" data-action="tab" data-tab="users">用户</button>
     <button class="tab" data-action="tab" data-tab="bindings">班级授权</button>
     <button class="tab" data-action="tab" data-tab="settings">设置</button>
+    <button class="tab" data-action="tab" data-tab="update">更新</button>
     <button class="tab" data-action="tab" data-tab="help">使用说明</button>
   </div>
 
@@ -338,6 +339,27 @@
           <input id="sentryTelemetry" type="checkbox"> 启用 Sentry 遥测
         </label>
         <p class="muted" id="sentryTelemetryStatus">读取中…</p>
+      </div>
+    </section>
+
+    <!-- 更新 -->
+    <section id="tab-update" class="hidden">
+      <div class="card">
+        <h2>服务器更新</h2>
+        <p>当前版本 <span id="updateCurrentVersion">读取中…</span><span id="updateRuntime"></span></p>
+        <div class="row-actions">
+          <button class="tonal small" id="checkServerUpdate" data-action="check-server-update">检查更新</button>
+          <button class="tonal small hidden" id="applyServerUpdate" data-action="apply-server-update">下载更新并重启</button>
+          <button class="outlined small hidden" id="openServerUpdatePage" data-action="open-server-update-page">打开发行页</button>
+        </div>
+        <p class="muted" id="updateStatus">还没有检查过。</p>
+        <div id="updateResult" class="hidden">
+          <p id="updateLatest"></p>
+          <pre id="updateNotes" class="update-notes hidden"></pre>
+        </div>
+        <p class="muted">自动更新会下载与当前系统/架构匹配的更新包，校验通过后替换程序文件并重启服务器；配置、数据、日志和定时语音会保留。更新完成后需要重新登录。</p>
+        <p class="muted">“检查更新”会并行尝试内置镜像；全部不可用时可以打开上面的发行页手动下载。服务器由 systemd 等服务管理器托管时，请确认服务允许在程序退出后重新启动。</p>
+        <p class="muted" id="updateMirror"></p>
       </div>
     </section>
 

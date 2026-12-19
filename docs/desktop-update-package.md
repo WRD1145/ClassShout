@@ -54,3 +54,5 @@ dotnet run --project tools/ClassShout.DesignPreview -c Release --no-build -- art
 更新安全断言位于 `tools/ClassShout.EndToEnd/DesktopUpdates.cs`。
 `scripts/test-linux-packages.py` 解包启动四种发行格式，再实际应用 update.zip、检查各自配置保留并启动更新结果。
 Windows CI 解开两个更新包后启动 GUI；Ubuntu 安装教室端和教师端 deb，Fedora 隔离容器安装两端 rpm，并检查教室端诊断与教师端入口。
+
+中继服务器的内置更新（控制台「更新」页）和 `ClassShout.RelayServer-<runtime>-update.zip` 见 [中继服务器内置更新](server-update.md)。
