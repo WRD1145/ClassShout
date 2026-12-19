@@ -80,6 +80,8 @@ public static class DesktopUpdate
             || (relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                 && !relative.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
                 && !relative.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)
+                && !relative.EndsWith(".staticwebassets.endpoints.json", StringComparison.OrdinalIgnoreCase)
+                && !relative.EndsWith(".staticwebassets.runtime.json", StringComparison.OrdinalIgnoreCase)
                 && relative != ManifestName))
             throw new InvalidDataException("更新包不能包含设置文件或有歧义的路径。");
         if (Protected.Contains(parts[0], StringComparer.OrdinalIgnoreCase)
