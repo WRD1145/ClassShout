@@ -123,15 +123,33 @@ def extract_zip_safely(archive, destination):
             shutil.copyfileobj(source, output)
 
 
-def main(directory, architecture):
+APPS = {
+    "classroom": {
+        "product": "ClassShout.Classroom",
+        "assembly": "ClassShout.Classroom",
+        "preserved": "bells.json",
+    },
+    "teacher": {
+        "product": "ClassShout.Teacher",
+        "assembly": "ClassShout.Teacher.Desktop",
+        "preserved": "teacher.json",
+    },
+}
+
+
+def main(directory, architecture, app):
     directory = directory.resolve()
-    product = f"ClassShout.Classroom-linux-{architecture}"
+    info = APPS[app]
+    product = f"{info['product']}-linux-{architecture}"
+    assembly = info["assembly"]
+    package = f"classshout-{app}"
+    preserved = info["preserved"]
     with tempfile.TemporaryDirectory(prefix="cs-linux-package-test-") as folder:
         root = Path(folder)
         tar = root / "tar"
         with tarfile.open(directory / f"{product}.tar.gz") as archive:
             extract_tar_safely(archive, tar)
-        probe(tar / "ClassShout.Classroom/ClassShout.Classroom", root / "tar-state")
+        probe(tar / f"{info['product']}/{assembly}", root / "tar-state")
         for kind in ("deb", "rpm"):
             destination = root / kind
             destination.mkdir()
@@ -139,16 +157,17 @@ def main(directory, architecture):
                 subprocess.run(["dpkg-deb", "-x", str(directory / f"{product}.deb"), str(destination)], check=True)
             else:
                 extract_rpm(directory / f"{product}.rpm", destination)
-            app = destination / "opt/classshout-classroom"
-            assert (app / "classshout-package-manager").read_text().strip() == kind
-            assert (destination / "usr/share/applications/classshout-classroom.desktop").is_file()
-            assert (destination / "usr/bin/classshout-classroom").stat().st_mode & stat.S_IXUSR
-            probe(app / "ClassShout.Classroom", root / f"{kind}-state")
+            install = destination / "opt" / package
+            assert (install / "classshout-package-manager").read_text().strip() == kind
+            assert (destination / f"usr/share/applications/{package}.desktop").is_file()
+            assert (destination / f"usr/bin/{package}").stat().st_mode & stat.S_IXUSR
+            probe(install / assembly, root / f"{kind}-state")
         probe(directory / f"{product}.AppImage", root / "appimage-state")
         payload = root / "payload"
         with zipfile.ZipFile(directory / f"{product}-update.zip") as archive:
             extract_zip_safely(archive, payload)
         manifest = json.loads((payload / "classshout-update.json").read_text())
+        assert manifest["appId"] == app
         for file in manifest["files"]:
             path = payload / file["path"]
             assert hashlib.sha256(path.read_bytes()).hexdigest() == file["sha256"]
@@ -156,30 +175,30 @@ def main(directory, architecture):
                 path.chmod(0o755)
         target = root / "old-install"
         target.mkdir()
-        (target / "ClassShout.Classroom").write_text("旧入口占位")
-        (target / "bells.json").write_text("保留本机铃声")
+        (target / assembly).write_text("旧入口占位")
+        (target / preserved).write_text("保留本机配置")
         result = root / "update-result.txt"
         request = root / "request.json"
-        request.write_text(json.dumps(dict(payload=str(payload), target=str(target), appId="classroom", version=manifest["version"],
+        request.write_text(json.dumps(dict(payload=str(payload), target=str(target), appId=app, version=manifest["version"],
             parentId=0, parentStartTicks=0, resultPath=str(result), restart=True)))
         environment = os.environ.copy()
         environment["CLASSSHOUT_DATA_DIR"] = str(root / "updated-state")
         restarted = []
         try:
-            subprocess.run([str(payload / "ClassShout.Classroom"), "--apply-update", str(request)], env=environment, check=True, timeout=90)
+            subprocess.run([str(payload / assembly), "--apply-update", str(request)], env=environment, check=True, timeout=90)
             assert "更新成功" in result.read_text()
-            assert (target / "bells.json").read_text() == "保留本机铃声"
+            assert (target / preserved).read_text() == "保留本机配置"
             for item in Path("/proc").iterdir():
                 if not item.name.isdigit():
                     continue
                 try:
-                    if (item / "exe").resolve() == target / "ClassShout.Classroom":
+                    if (item / "exe").resolve() == target / assembly:
                         restarted.append(int(item.name))
                 except (OSError, RuntimeError):
                     pass
             assert restarted, "更新器没有真正启动新程序。"
             time.sleep(8)
-            assert all(Path(f"/proc/{pid}/exe").resolve() == target / "ClassShout.Classroom" for pid in restarted)
+            assert all(Path(f"/proc/{pid}/exe").resolve() == target / assembly for pid in restarted)
             print("[通过] 更新器自动重启了新程序，运行 8 秒未退出。", flush=True)
         finally:
             for pid in restarted:
@@ -187,12 +206,13 @@ def main(directory, architecture):
                     os.kill(pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-        print("[通过] 更新包实际覆盖、保留配置并启动；五种 Linux 产物验收通过。", flush=True)
+        print(f"[通过] 更新包实际覆盖、保留配置并启动；{info['product']} 五种 Linux 产物验收通过。", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--architecture", choices=["x64", "arm64"], default="arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x64")
+    parser.add_argument("--app", choices=["classroom", "teacher"], default="classroom")
     options = parser.parse_args()
-    main(options.directory, options.architecture)
+    main(options.directory, options.architecture, options.app)

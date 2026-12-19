@@ -37,6 +37,12 @@ def build(app, version, output, tool, architecture, reuse=None):
     title = "ClassShout 教室端" if app == "classroom" else "ClassShout 教师端"
     product = "ClassShout.Classroom" if app == "classroom" else "ClassShout.Teacher"
     package = f"classshout-{app}"
+    is_teacher = app == "teacher"
+    summary = "ClassShout teacher client" if is_teacher else "ClassShout classroom client"
+    comment = "Teacher announcements" if is_teacher else "Classroom announcements"
+    # 教师端需要 arecord 采集与 notify-send 提醒；教室端需要 arecord 回复与 espeak 兜底朗读。
+    recommends_deb = "alsa-utils, libnotify-bin" if is_teacher else "alsa-utils, espeak-ng"
+    recommends_rpm = "alsa-utils, libnotify" if is_teacher else "alsa-utils, espeak-ng"
     assets = output / "release"
     assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="classshout-package-", dir=output) as state:
@@ -57,7 +63,7 @@ def build(app, version, output, tool, architecture, reuse=None):
         with tarfile.open(assets / f"{product}-{runtime}.tar.gz", "w:gz") as archive:
             archive.add(payload, arcname=product)
         desktop = (f"[Desktop Entry]\nType=Application\nName={product}\nName[zh_CN]={title}\n"
-                   f"Comment=Classroom announcements\nExec={package}\nIcon={package}\nTerminal=false\nCategories=Education;\nStartupWMClass={assembly}\n")
+                   f"Comment={comment}\nExec={package}\nIcon={package}\nTerminal=false\nCategories=Education;\nStartupWMClass={assembly}\n")
         icon = ROOT / f"assets/{app}-512.png"
         appdir = state / f"{product}.AppDir"
         shutil.copytree(payload, appdir / "usr/lib" / package)
@@ -78,7 +84,7 @@ def build(app, version, output, tool, architecture, reuse=None):
         image.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(icon, image)
         write(install / "classshout-package-manager", "deb\n")
-        write(tree / "DEBIAN/control", f"Package: {package}\nVersion: {version}\nArchitecture: {deb_arch}\nMaintainer: ClassShout <noreply@github.com>\nSection: education\nPriority: optional\nDepends: libc6 (>= 2.31), libgcc-s1, libstdc++6, zlib1g, libfontconfig1, libx11-6, libice6, libsm6, libicu70 | libicu72 | libicu74 | libicu76 | libicu78\nRecommends: alsa-utils, espeak-ng\nDescription: {product} classroom announcements\n Self-contained .NET desktop application.\n")
+        write(tree / "DEBIAN/control", f"Package: {package}\nVersion: {version}\nArchitecture: {deb_arch}\nMaintainer: ClassShout <noreply@github.com>\nSection: education\nPriority: optional\nDepends: libc6 (>= 2.31), libgcc-s1, libstdc++6, zlib1g, libfontconfig1, libx11-6, libice6, libsm6, libicu70 | libicu72 | libicu74 | libicu76 | libicu78\nRecommends: {recommends_deb}\nDescription: {summary}\n Self-contained .NET desktop application.\n")
         run("dpkg-deb", "--root-owner-group", "--build", tree, assets / f"{product}-{runtime}.deb")
         shutil.rmtree(tree / "DEBIAN")
         write(install / "classshout-package-manager", "rpm\n")
@@ -88,14 +94,14 @@ def build(app, version, output, tool, architecture, reuse=None):
         write(specification, f"""Name: {package}
 Version: {version}
 Release: 1
-Summary: {product} classroom announcements
+Summary: {summary}
 License: MIT
 URL: https://github.com/WRD1145/ClassShout
 AutoReqProv: no
 Requires: glibc, libgcc, libstdc++, zlib, fontconfig, libX11, libICE, libSM, libicu
-Recommends: alsa-utils, espeak-ng
+Recommends: {recommends_rpm}
 %description
-Self-contained .NET desktop application for classroom announcements.
+Self-contained .NET desktop application.
 %install
 mkdir -p "%{{buildroot}}"
 cp -a "{tree}/." "%{{buildroot}}/"
@@ -120,7 +126,7 @@ def main():
     parser.add_argument("--architecture", choices=["x64", "arm64"], default="arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x64")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/linux-native")
     parser.add_argument("--appimagetool", type=Path, required=True)
-    parser.add_argument("--app", choices=["classroom"], default="classroom")
+    parser.add_argument("--app", choices=["classroom", "teacher"], default="classroom")
     parser.add_argument("--reuse-publish", type=Path, help="仅验收单个应用时复用干净发布目录")
     options = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", options.version):

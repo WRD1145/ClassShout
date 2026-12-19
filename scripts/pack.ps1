@@ -32,8 +32,9 @@
     密码通过 env: 来源传递，不直接拼进 MSBuild 命令行。
 
 .PARAMETER IncludeLinuxServer
-    额外为 linux-x64 发布一份中继服务器。服务器常部署在 Linux 上，
-    而开发机通常是 Windows，单独出一个 Linux 包比事后手动发布省事。
+    额外发布一份与当前 Runtime 对应的 Linux 中继服务器和教室端
+    （win-x64 → linux-x64，win-arm64 → linux-arm64）。
+    服务器常部署在 Linux 上，而开发机通常是 Windows，单独出一个 Linux 包比事后手动发布省事。
 
 .EXAMPLE
     .\scripts\pack.ps1

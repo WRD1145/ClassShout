@@ -3,7 +3,7 @@
 ## 行为与范围
 
 桌面端统一加载 FluentAvalonia，Android 保持触控布局。
-Windows 教师端、教室端及 Linux 教室端优先选择对应的 `*-update.zip`。
+Windows 教师端、教室端及 Linux 教师端、教室端优先选择对应的 `*-update.zip`。
 旧发行版没有专用更新附件时仍提供原下载入口；旧客户端需要先手动升级一次。
 AppImage 下载新版整文件，deb/rpm 交给包管理器安装，不能绕过权限修改系统目录。
 
@@ -32,14 +32,16 @@ Linux 使用原生工具，不在 Windows 节点模拟 deb/rpm：
 ```bash
 bash scripts/install-appimagetool.sh artifacts/appimagetool.AppImage
 python scripts/pack-linux.py --app classroom --appimagetool artifacts/appimagetool.AppImage
-python scripts/test-linux-packages.py dist/linux-native/release
+python scripts/pack-linux.py --app teacher --appimagetool artifacts/appimagetool.AppImage
+python scripts/test-linux-packages.py dist/linux-native/release --app classroom
+python scripts/test-linux-packages.py dist/linux-native/release --app teacher
 ```
 
 依赖：Python 3、.NET 10 SDK、dpkg-deb、rpmbuild、rpm2cpio、squashfs-tools，以及运行 Avalonia 所需的图形会话。
 脚本使用 AppImage 工具 1.9.1，固定 SHA-256；不修改系统字体、包数据库或真实应用配置。
 
 CI 分别上传 Windows/Android 和 Linux 附件。合并脚本先验证两份清单，拒绝重复或漏登附件，再生成统一 `SHA256SUMS.txt`。
-Linux 包保留原有 tar.gz，并增加 AppImage、deb、rpm 和 update.zip；中继服务器继续提供 tar.gz。
+Linux 的教室端和教师端都提供 x64/arm64 的 tar.gz、AppImage、deb、rpm 和 update.zip；中继服务器继续提供 x64/arm64 的 tar.gz，Windows 侧则提供 x64/arm64 的 zip。
 
 ## 验收
 
@@ -50,5 +52,5 @@ dotnet run --project tools/ClassShout.DesignPreview -c Release --no-build -- art
 ```
 
 更新安全断言位于 `tools/ClassShout.EndToEnd/DesktopUpdates.cs`。
-`scripts/test-linux-packages.py` 解包启动四种发行格式，再实际应用 update.zip、检查铃声保留并启动更新结果。
-Windows CI 解开两个更新包后启动 GUI；Ubuntu 安装 deb，Fedora 隔离容器安装 rpm 并运行诊断。
+`scripts/test-linux-packages.py` 解包启动四种发行格式，再实际应用 update.zip、检查各自配置保留并启动更新结果。
+Windows CI 解开两个更新包后启动 GUI；Ubuntu 安装教室端和教师端 deb，Fedora 隔离容器安装两端 rpm，并检查教室端诊断与教师端入口。

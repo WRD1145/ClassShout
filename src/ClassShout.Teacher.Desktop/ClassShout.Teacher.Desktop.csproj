@@ -9,13 +9,28 @@
     <!-- 图标由 tools\ClassShout.IconGen 生成 -->
     <ApplicationIcon>..\..\assets\teacher.ico</ApplicationIcon>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!--
+      教师端桌面头同时发 Windows 与 Linux。平台能力用编译期分支区分：
+        · 设了 RuntimeIdentifier 时按它判断（win-* 才是 Windows）；
+        · 本机直接构建/运行时按宿主 OS 判断。
+      这样 Windows 发布包会编译 NAudio/托盘通知分支，Linux 包只编译
+      arecord/notify-send 分支，不会在 Windows 上误用 Linux 命令。
+    -->
+    <IsWindowsTarget Condition="'$(RuntimeIdentifier)' == ''">$([MSBuild]::IsOSPlatform('Windows'))</IsWindowsTarget>
+    <IsWindowsTarget Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier.StartsWith('win'))</IsWindowsTarget>
+    <DefineConstants Condition="'$(IsWindowsTarget)' == 'true'">$(DefineConstants);WINDOWS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Diagnostics" Version="$(AvaloniaVersion)" Condition="'$(Configuration)' == 'Debug'" />
-    <!-- 桌面头用它做麦克风采集（Android 头用 AudioRecord，互不影响） -->
-    <PackageReference Include="NAudio" Version="$(NaudioVersion)" />
+    <!-- Windows 桌面头用它做麦克风采集与回复播放（Android 头用 AudioRecord，互不影响） -->
+    <PackageReference Include="NAudio" Version="$(NaudioVersion)" Condition="'$(IsWindowsTarget)' == 'true'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsWindowsTarget)' != 'true'">
+    <!-- Linux 用 arecord 采集，不编译只对 Windows 有意义的 NAudio 实现。 -->
+    <Compile Remove="Services\NAudioRecorder.cs" />
   </ItemGroup>
 
   <ItemGroup>

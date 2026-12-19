@@ -182,7 +182,7 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
         _account = new AccountClient(_http, _relaySettings);
 
         // 检查更新：与教室端共用同一张卡片（设计层里），这边只补上"我是哪个包"。
-        // 手机上是 .apk，桌面头是 Windows 的压缩包（附件名里带版本号，所以桌面按精确名挑、
+        // 手机上是 .apk，桌面头是 Windows/Linux 的压缩包（附件名里带版本号，所以桌面按精确名挑、
         // 手机按 .apk 后缀挑）。
         Update = new ClassShout.Design.UpdateCardViewModel(_http, LocalSettings.LoadUpdate(), ClassShout.Design.PlatformLinks.OpenAsync)
         {

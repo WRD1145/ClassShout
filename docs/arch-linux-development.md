@@ -31,6 +31,8 @@ dotnet run --project src/ClassShout.Teacher.Desktop -c Release --no-build
 dotnet run --project src/ClassShout.RelayServer -c Release --no-build
 ```
 
+教师端 Linux 的麦克风采集依赖 `alsa-utils` 的 `arecord`，回复提醒依赖 `notify-send`（libnotify）；没有对应工具时语音功能会显示无法打开麦克风，系统通知会静默跳过，应用本身仍可启动。
+
 Linux 解决方案排除 WinForms 安装器；联调与预览工具按宿主系统选择目标框架。
 Windows 安装器、托盘交互和窗口唤回仍在 Windows 或原有 GitHub Actions 上验证。
 完整桌面解决方案可交叉编译，但不等于 Windows 运行验收：

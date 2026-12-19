@@ -27,8 +27,7 @@ public static class UrlSchemeRegistrar
         error = null;
 
         // 显式判平台，而不是只靠项目的目标框架：注册表 API 在别的系统上不存在，
-        // 而这个判断也顺便让"以后把桌面头也发到 Linux"时的行为是可预期的
-        // （不注册、不抛异常，粘贴链接那条路照常可用）。
+        // Linux 桌面头不注册协议、不抛异常，粘贴链接那条路照常可用。
         if (!OperatingSystem.IsWindows())
         {
             error = "当前平台不支持注册自定义协议。";

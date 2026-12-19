@@ -306,6 +306,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           python3 scripts/pack-linux.py --app classroom --architecture "${{ matrix.architecture }}" --version "$RELEASE_VERSION" --appimagetool "$RUNNER_TEMP/appimagetool.AppImage"
+          python3 scripts/pack-linux.py --app teacher --architecture "${{ matrix.architecture }}" --version "$RELEASE_VERSION" --appimagetool "$RUNNER_TEMP/appimagetool.AppImage"
           dotnet publish src/ClassShout.RelayServer -c Release -f net10.0 -r linux-${{ matrix.architecture }} --self-contained=true -p:Version="$RELEASE_VERSION" -o dist/linux-native/ClassShout.RelayServer
           tar -czf dist/linux-native/release/ClassShout.RelayServer-linux-${{ matrix.architecture }}.tar.gz -C dist/linux-native ClassShout.RelayServer
           cd dist/linux-native/release
@@ -313,16 +314,20 @@ jobs:
           mv ../checksums.tmp SHA256SUMS.txt
       - name: 验收所有 Linux 格式
         if: github.event.inputs.run_tests == 'true'
-        run: dbus-run-session -- xvfb-run -a python3 scripts/test-linux-packages.py dist/linux-native/release --architecture "${{ matrix.architecture }}"
+        run: |
+          for app in classroom teacher; do
+            dbus-run-session -- xvfb-run -a python3 scripts/test-linux-packages.py dist/linux-native/release --app "$app" --architecture "${{ matrix.architecture }}"
+          done
       - name: Ubuntu 实际安装 deb
         if: github.event.inputs.run_tests == 'true'
         run: |
-          sudo apt-get install -y ./dist/linux-native/release/ClassShout.Classroom-linux-${{ matrix.architecture }}.deb
+          sudo apt-get install -y ./dist/linux-native/release/ClassShout.Classroom-linux-${{ matrix.architecture }}.deb ./dist/linux-native/release/ClassShout.Teacher-linux-${{ matrix.architecture }}.deb
           classshout-classroom --diagnose
+          test -x /usr/bin/classshout-teacher
       - name: Fedora 实际安装 rpm（隔离容器）
         if: github.event.inputs.run_tests == 'true'
         run: |
-          docker run --rm -v "$PWD/dist/linux-native/release:/packages:ro" fedora:44 sh -c 'dnf -y install /packages/ClassShout.Classroom-linux-${{ matrix.architecture }}.rpm && classshout-classroom --diagnose'
+          docker run --rm -v "$PWD/dist/linux-native/release:/packages:ro" fedora:44 sh -c 'dnf -y install /packages/ClassShout.Classroom-linux-${{ matrix.architecture }}.rpm /packages/ClassShout.Teacher-linux-${{ matrix.architecture }}.rpm && classshout-classroom --diagnose && test -x /usr/bin/classshout-teacher'
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets-linux-${{ matrix.architecture }}
@@ -421,9 +426,11 @@ jobs:
             for f in "ClassShout.Classroom-win-$arch.zip" "ClassShout.Teacher-win-$arch.zip" "ClassShout.RelayServer-win-$arch.zip" \
                      "ClassShout.Classroom-win-$arch-setup.exe" "ClassShout.Teacher-win-$arch-setup.exe" \
                      "ClassShout.Classroom-win-$arch-update.zip" "ClassShout.Teacher-win-$arch-update.zip" \
-                     "ClassShout.Classroom-linux-$arch.tar.gz" "ClassShout.RelayServer-linux-$arch.tar.gz" \
-                     "ClassShout.Classroom-linux-$arch-update.zip" "ClassShout.Classroom-linux-$arch.AppImage" \
-                     "ClassShout.Classroom-linux-$arch.deb" "ClassShout.Classroom-linux-$arch.rpm"; do
+                     "ClassShout.Classroom-linux-$arch.tar.gz" "ClassShout.Teacher-linux-$arch.tar.gz" "ClassShout.RelayServer-linux-$arch.tar.gz" \
+                     "ClassShout.Classroom-linux-$arch-update.zip" "ClassShout.Teacher-linux-$arch-update.zip" \
+                     "ClassShout.Classroom-linux-$arch.AppImage" "ClassShout.Teacher-linux-$arch.AppImage" \
+                     "ClassShout.Classroom-linux-$arch.deb" "ClassShout.Teacher-linux-$arch.deb" \
+                     "ClassShout.Classroom-linux-$arch.rpm" "ClassShout.Teacher-linux-$arch.rpm"; do
               [ -f "$f" ] || { echo "缺少附件：$f" >&2; exit 1; }
             done
           done
@@ -447,7 +454,7 @@ jobs:
           自动发布：$TAG
 
           合并到 main 后由 GitHub Actions 自动打包并发布。附件与手动 release.ps1 的产物一致：
-          Windows（教室端 / 教师端 / 服务器）、Linux（教室端 / 服务器）、Android APK。
+          Windows（教室端 / 教师端 / 服务器）、Linux（教室端 / 教师端 / 服务器）、Android APK。
 
           发布说明没有写在仓库里（artifacts/notes-$TAG.md），所以这里只有这段占位文字。
           EOF

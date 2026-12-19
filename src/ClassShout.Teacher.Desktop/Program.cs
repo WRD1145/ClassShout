@@ -19,7 +19,11 @@ internal static class Program
         // 在 Avalonia 起来之前注册平台能力。
         // 这是共享 UI 层与桌面平台之间唯一的耦合点，Android 头做的是同一件事。
         TeacherPlatform.DeviceName = $"{Environment.MachineName}（PC）";
+#if WINDOWS
         TeacherPlatform.RegisterAudioRecorder(() => new NAudioRecorder());
+#else
+        TeacherPlatform.RegisterAudioRecorder(() => new ArecordRecorder());
+#endif
 
         // 收到教室回复时的系统通知，以及语音回复的播放（Windows 托盘气泡 / Linux notify-send）
         DesktopNotifier.Register();
