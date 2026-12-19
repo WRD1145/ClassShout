@@ -268,3 +268,6 @@ public sealed record TeacherCallResponse(
 /// <param name="Rosters">服务器上现在有几份名单。</param>
 /// <param name="Templates">服务器上现在有几个模板。</param>
 public sealed record RosterSyncResult(bool Ok, string? Error = null, int Rosters = 0, int Templates = 0);
+
+/// <summary>控制台修改 Sentry 遥测开关。</summary>
+public sealed record TelemetrySettingRequest(bool Enabled);

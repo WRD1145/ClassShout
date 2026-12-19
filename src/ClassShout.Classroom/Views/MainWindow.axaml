@@ -323,5 +323,80 @@
       </Grid>
     </Border>
 
+    <!-- ==================== 首次配置引导 ==================== -->
+    <!-- 只在第一次启动（没有任何旧配置）时出现；完成后随时可在设置里修改。 -->
+    <Border Grid.Row="0" Grid.RowSpan="4" IsVisible="{Binding IsOnboardingVisible}"
+            Background="#99000000">
+      <Border HorizontalAlignment="Stretch" VerticalAlignment="Center"
+              MaxWidth="600" MaxHeight="760" Margin="24"
+              Background="{DynamicResource Md3.SurfaceContainerHigh}"
+              CornerRadius="24" Padding="28">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="16">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="headlineSmall" Text="欢迎使用 ClassShout 教室端" />
+              <TextBlock Classes="bodyMedium" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="先完成下面几项，之后随时可以在设置里修改。" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="bodyMedium" Text="教室名称" />
+              <TextBox Classes="outlined dense" Watermark="例如 三年二班"
+                       Text="{Binding ClassroomName}" />
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="教师端扫描列表、喊话弹窗和服务器控制台里显示的就是这个名字。" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="bodyMedium" Text="中继服务器（可选）" />
+              <TextBox Classes="outlined dense"
+                       Watermark="https://relay.example.com 或 http://192.168.1.10:8080"
+                       Text="{Binding RelayServerUrl}" />
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="只有教师端与教室不在同一个局域网时才需要；只用同一网段可以留空。" />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="bodyMedium" Text="允许不信任的 TLS 连接" />
+                  <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                             Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                             Text="自签证书的服务器用；打开后这条链路上的中间人也能读到内容。" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                              IsChecked="{Binding AllowUntrustedTls}" />
+              </Grid>
+            </StackPanel>
+
+            <Border Background="{DynamicResource Md3.SurfaceContainerHighest}"
+                    CornerRadius="14" Padding="14">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="bodyMedium" Text="启用 Sentry 遥测" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                IsChecked="{Binding TelemetryEnabled}" />
+                </Grid>
+                <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                           Text="发送崩溃、错误与性能数据，帮助我们改进稳定性。不包含喊话内容、口令、令牌或学生名单；可随时在设置里关闭。" />
+              </StackPanel>
+            </Border>
+
+            <Border IsVisible="{Binding HasOnboardingError}"
+                    Background="{DynamicResource Md3.ErrorContainer}"
+                    CornerRadius="10" Padding="10,8">
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnErrorContainer}"
+                         Text="{Binding OnboardingError}" />
+            </Border>
+
+            <Button Classes="primary" HorizontalAlignment="Stretch"
+                    Content="完成设置" Command="{Binding CompleteOnboardingCommand}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Border>
+
   </Grid>
 </Window>

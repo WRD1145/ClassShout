@@ -31,6 +31,7 @@
       与 Material You 同源，因此对比度与观感都对得上，不必自己近似。
     -->
     <MaterialColorUtilitiesVersion>0.3.0</MaterialColorUtilitiesVersion>
+    <SentryVersion>7.1.0</SentryVersion>
     <AndroidApiLevel>36</AndroidApiLevel>
     <!-- 见各项目里对 Tmds.DBus.Protocol 的显式引用说明 -->
     <TmdsDBusProtocolVersion>0.21.3</TmdsDBusProtocolVersion>
@@ -39,7 +40,7 @@
   <PropertyGroup>
     <Product>ClassShout</Product>
     <Company>ClassShout</Company>
-    <Version>1.0.1.0</Version>
+    <Version>1.0.2.0</Version>
     <NeutralLanguage>zh-Hans</NeutralLanguage>
   </PropertyGroup>
 

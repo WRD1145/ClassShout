@@ -40,8 +40,59 @@ public sealed class ServerConfig
     /// <summary>是否还是首次自动生成的口令。界面上据此提醒尽快修改。</summary>
     public bool AdminPasswordIsInitial { get; set; } = true;
 
+    /// <summary>是否允许向 Sentry 发送错误与性能遥测。首次配置引导或控制台里修改。</summary>
+    public bool TelemetryEnabled { get; set; }
+
     [JsonIgnore]
     public string Path { get; private set; } = string.Empty;
+
+    /// <summary>读取配置里的遥测开关；文件不存在、损坏或没有该字段时都视为关闭。</summary>
+    public static bool TryReadTelemetryEnabled(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            using var stream = File.OpenRead(path);
+            using var document = JsonDocument.Parse(stream);
+
+            return document.RootElement.TryGetProperty(nameof(TelemetryEnabled), out var value)
+                   && value.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 首次运行安装配置：只写管理员账号与遥测开关，管理员口令留空，
+    /// 由随后的 LoadOrCreate 生成强口令并在日志里醒目打印一次。
+    /// </summary>
+    public static bool TryCreateSetupFile(string path, string adminUsername, bool telemetryEnabled, out string? error)
+    {
+        try
+        {
+            var config = new ServerConfig
+            {
+                Path = path,
+                AdminUsername = string.IsNullOrWhiteSpace(adminUsername) ? "admin" : adminUsername.Trim(),
+                TelemetryEnabled = telemetryEnabled,
+            };
+
+            AtomicStateFile.Write(path, JsonSerializer.Serialize(config, SerializerOptions));
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 
     public static ServerConfig LoadOrCreate(string path, ILogger logger)
     {
@@ -167,6 +218,23 @@ public sealed class ServerConfig
         }
 
         logger.LogInformation("管理员口令已更新。");
+        return true;
+    }
+
+    /// <summary>修改 Sentry 遥测开关并落盘。失败时回滚内存状态。</summary>
+    public bool UpdateTelemetry(bool enabled, ILogger logger)
+    {
+        var previous = TelemetryEnabled;
+        TelemetryEnabled = enabled;
+
+        if (!Save(logger))
+        {
+            TelemetryEnabled = previous;
+            logger.LogError("遥测设置修改未能写入磁盘，已放弃本次修改：{Path}", Path);
+            return false;
+        }
+
+        logger.LogInformation("Sentry 遥测已{State}。", enabled ? "启用" : "关闭");
         return true;
     }
 

@@ -255,6 +255,7 @@
     <button class="tab" data-action="tab" data-tab="classrooms">教室</button>
     <button class="tab" data-action="tab" data-tab="users">用户</button>
     <button class="tab" data-action="tab" data-tab="bindings">班级授权</button>
+    <button class="tab" data-action="tab" data-tab="settings">设置</button>
     <button class="tab" data-action="tab" data-tab="help">使用说明</button>
   </div>
 
@@ -324,6 +325,19 @@
           与这个班全班统一使用的名单 —— 带 <span class="chip info">班主任</span> 徽标的那几条
           就是这么来的。一个班可以有不止一位班主任（年级组共同管理是常见做法）。</p>
         <div id="bindingList"></div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="tab-settings" class="hidden">
+      <div class="card">
+        <h2>隐私与错误监控</h2>
+        <p class="muted">中继服务器可以向 Sentry 发送未处理异常、请求追踪与错误级日志，帮助定位问题。
+          关闭后不会发送任何遥测数据，修改立即生效，也会写入服务器配置。</p>
+        <label class="inline-check" for="sentryTelemetry">
+          <input id="sentryTelemetry" type="checkbox"> 启用 Sentry 遥测
+        </label>
+        <p class="muted" id="sentryTelemetryStatus">读取中…</p>
       </div>
     </section>
 

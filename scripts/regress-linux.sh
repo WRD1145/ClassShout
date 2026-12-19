@@ -44,10 +44,11 @@ if [[ "$ready" != true ]]; then
     echo '中继启动失败。' >&2
     exit 1
 fi
-password="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["AdminPassword"])' "$CLASSSHOUT_CONFIG")"
 echo '运行局域网与中继回归…'
 "$e2e"
-"$e2e" --relay "http://127.0.0.1:$port" --admin-password "$password"
+# 管理员口令由首次启动生成并写进临时配置，直接读文件传参，不在脚本里落任何固定值。
+"$e2e" --relay "http://127.0.0.1:$port" \
+    --admin-password "$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["AdminPassword"])' "$CLASSSHOUT_CONFIG")"
 node scripts/smoke-webui.mjs
 "$preview" --maintenance-selftest
 "$preview" --plugin-management-selftest

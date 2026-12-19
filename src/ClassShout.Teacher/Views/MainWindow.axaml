@@ -5,8 +5,8 @@
         x:Class="ClassShout.Teacher.Views.MainWindow"
         x:DataType="vm:TeacherShellViewModel"
         Title="ClassShout教师端"
-        Width="1120" Height="820"
-        MinWidth="720" MinHeight="600"
+        Width="1320" Height="860"
+        MinWidth="1000" MinHeight="660"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Md3.Surface}">
 

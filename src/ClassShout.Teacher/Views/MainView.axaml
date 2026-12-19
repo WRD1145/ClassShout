@@ -98,12 +98,12 @@
       <!-- ==================== 顶栏 ==================== -->
       <Border Grid.Row="0" Background="{DynamicResource Md3.SurfaceContainer}" Padding="20,14">
         <Grid ColumnDefinitions="Auto,*,Auto">
-          <Border Width="42" Height="42" CornerRadius="13" Background="{DynamicResource Md3.Primary}">
-            <md3:Md3Icon Kind="Bullhorn" Size="24" IconBrush="{DynamicResource Md3.OnPrimary}" />
+          <Border Width="46" Height="46" CornerRadius="14" Background="{DynamicResource Md3.Primary}">
+            <md3:Md3Icon Kind="Bullhorn" Size="26" IconBrush="{DynamicResource Md3.OnPrimary}" />
           </Border>
 
           <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
-            <TextBlock Classes="titleMedium" Text="ClassShout 教师端" />
+            <TextBlock Classes="titleLarge" Text="ClassShout 教师端" />
             <TextBlock Classes="bodySmall"
                        Foreground="{DynamicResource Md3.OnSurfaceVariant}"
                        TextTrimming="CharacterEllipsis"
@@ -157,7 +157,38 @@
       </Border>
 
       <!-- ==================== 内容区 ==================== -->
-      <Panel Grid.Row="2">
+      <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
+        <!-- 电脑端使用与教室端一致的桌面布局（左侧导航）；Android 仍走底部导航。 -->
+        <Border Grid.Column="0" IsVisible="{Binding IsDesktopLayout}"
+                Background="{DynamicResource Md3.SurfaceContainer}"
+                BorderBrush="{DynamicResource Md3.OutlineVariant}" BorderThickness="0,0,1,0"
+                Padding="12,16">
+          <StackPanel Spacing="4" MinWidth="168">
+            <TextBlock Classes="cardTitle" Text="导航" Margin="12,0,0,8" />
+            <RadioButton Theme="{StaticResource DesktopNavItem}" GroupName="DesktopNav" Tag="文字"
+                         IsChecked="{Binding IsTextPage, Mode=OneWay}" Command="{Binding NavigateTextCommand}">
+              <md3:Md3Icon Kind="MessageText" Size="22" />
+            </RadioButton>
+            <RadioButton Theme="{StaticResource DesktopNavItem}" GroupName="DesktopNav" Tag="语音"
+                         IsChecked="{Binding IsVoicePage, Mode=OneWay}" Command="{Binding NavigateVoiceCommand}">
+              <md3:Md3Icon Kind="Microphone" Size="22" />
+            </RadioButton>
+            <RadioButton Theme="{StaticResource DesktopNavItem}" GroupName="DesktopNav" Tag="名单"
+                         IsChecked="{Binding IsStudentsPage, Mode=OneWay}" Command="{Binding NavigateStudentsCommand}">
+              <md3:Md3Icon Kind="AccountMultiple" Size="22" />
+            </RadioButton>
+            <RadioButton Theme="{StaticResource DesktopNavItem}" GroupName="DesktopNav" Tag="呼叫"
+                         IsChecked="{Binding IsCallPage, Mode=OneWay}" Command="{Binding NavigateCallCommand}">
+              <md3:Md3Icon Kind="Bullhorn" Size="22" />
+            </RadioButton>
+            <RadioButton Theme="{StaticResource DesktopNavItem}" GroupName="DesktopNav" Tag="设备"
+                         IsChecked="{Binding IsSettingsSection, Mode=OneWay}" Command="{Binding NavigateDevicesCommand}">
+              <md3:Md3Icon Kind="CastConnected" Size="22" />
+            </RadioButton>
+          </StackPanel>
+        </Border>
+
+        <Panel Grid.Column="1">
 
         <!-- ······ 文字喊话 ······ -->
         <!-- ==================== 学生名单 ==================== -->
@@ -1769,6 +1800,25 @@
 
             <md3:Md3Card Classes="outlined" CardPadding="14">
               <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="教师信息与隐私" />
+                <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                           Text="本机教师名称用于同一局域网内的喊话来源；登录服务器账号后以账号姓名为准。" />
+                <TextBox Classes="outlined dense" Watermark="教师名称"
+                         Text="{Binding LocalTeacherName}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="bodyMedium" Text="启用 Sentry 遥测" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                IsChecked="{Binding TelemetryEnabled}" />
+                </Grid>
+                <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                           Text="发送崩溃、错误与性能数据，帮助我们改进稳定性。不包含喊话内容、口令、令牌或学生名单；关闭后不再发送。" />
+              </StackPanel>
+            </md3:Md3Card>
+
+            <md3:Md3Card Classes="outlined" CardPadding="14">
+              <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                   <TextBlock Classes="cardTitle" Text="运行日志" />
 
@@ -2012,10 +2062,12 @@
             <md3:Md3Card Classes="outlined"><md3:PluginManagerPanel /></md3:Md3Card>
           </StackPanel>
         </ScrollViewer>
-      </Panel>
+        </Panel>
+      </Grid>
 
       <!-- ==================== 底部导航 ==================== -->
-      <Border x:Name="ShellNavigation" Grid.Row="3" Background="{DynamicResource Md3.SurfaceContainer}" Padding="10,4">
+      <Border x:Name="ShellNavigation" Grid.Row="3" IsVisible="{Binding !IsDesktopLayout}"
+              Background="{DynamicResource Md3.SurfaceContainer}" Padding="10,4">
         <Grid x:Name="NavigationItems" ColumnDefinitions="*,*,*,*,*">
           <RadioButton Grid.Column="0" Theme="{StaticResource Md3NavItem}"
                        GroupName="Md3Nav" Tag="文字"
@@ -2076,6 +2128,90 @@
       <TextBlock Classes="bodyMedium"
                  Foreground="{DynamicResource Md3.InverseOnSurface}"
                  Text="{Binding SnackbarMessage}" />
+    </Border>
+
+    <!-- ==================== 首次配置引导 ==================== -->
+    <!-- 只在第一次启动（没有任何旧配置）时出现；完成后随时可在设置里修改。 -->
+    <Border IsVisible="{Binding IsOnboardingVisible}"
+            Background="#99000000">
+      <Border HorizontalAlignment="Stretch" VerticalAlignment="Center"
+              MaxWidth="600" MaxHeight="760" Margin="24"
+              Background="{DynamicResource Md3.SurfaceContainerHigh}"
+              CornerRadius="24" Padding="28">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="16">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="headlineSmall" Text="欢迎使用 ClassShout 教师端" />
+              <TextBlock Classes="bodyMedium" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="先完成下面几项，之后随时可以在设置里修改。" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="bodyMedium" Text="教师名称" />
+              <TextBox Classes="outlined dense" Watermark="请填写您的姓名"
+                       Text="{Binding LocalTeacherName}" />
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="走同一局域网时作为喊话来源；登录服务器账号后以账号姓名为准。" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="bodyMedium" Text="所教科目（选填）" />
+              <TextBox Classes="outlined dense" Watermark="例如 数学"
+                       Text="{Binding DefaultSubject}" />
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="会拼在喊话来源前面，例如「数学张老师」；也可以稍后按班级单独设置。" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="bodyMedium" Text="中继服务器（可选）" />
+              <TextBox Classes="outlined dense"
+                       Watermark="https://relay.example.com 或 http://192.168.1.10:8080"
+                       Text="{Binding ServerUrl}" />
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                         Text="教师与教室不在同一个局域网时才需要；只用同一网段可以留空。" />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="bodyMedium" Text="允许不信任的 TLS 连接" />
+                  <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                             Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                             Text="自签证书的服务器用；打开后这条链路上的中间人也能读到内容。" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                              IsChecked="{Binding AllowUntrustedTls}" />
+              </Grid>
+            </StackPanel>
+
+            <Border Background="{DynamicResource Md3.SurfaceContainerHighest}"
+                    CornerRadius="14" Padding="14">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="bodyMedium" Text="启用 Sentry 遥测" VerticalAlignment="Center" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                IsChecked="{Binding TelemetryEnabled}" />
+                </Grid>
+                <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                           Text="发送崩溃、错误与性能数据，帮助我们改进稳定性。不包含喊话内容、口令、令牌或学生名单；可随时在设置里关闭。" />
+              </StackPanel>
+            </Border>
+
+            <Border IsVisible="{Binding HasOnboardingError}"
+                    Background="{DynamicResource Md3.ErrorContainer}"
+                    CornerRadius="10" Padding="10,8">
+              <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Md3.OnErrorContainer}"
+                         Text="{Binding OnboardingError}" />
+            </Border>
+
+            <Button Classes="primary block" Content="完成设置"
+                    Command="{Binding CompleteOnboardingCommand}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
     </Border>
   </Panel>
 </UserControl>

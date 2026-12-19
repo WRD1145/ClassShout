@@ -178,6 +178,20 @@
         </md3:Md3Card>
 
         <md3:Md3Card Classes="outlined">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="cardTitle" Text="隐私与错误监控" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="bodyMedium" Text="启用 Sentry 遥测" VerticalAlignment="Center" />
+              <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                            IsChecked="{Binding TelemetryEnabled}" />
+            </Grid>
+            <TextBlock Classes="bodySmall" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Md3.OnSurfaceVariant}"
+                       Text="发送崩溃、错误与性能数据，帮助我们改进稳定性。不包含喊话内容、口令、令牌或学生名单；关闭后不再发送。" />
+          </StackPanel>
+        </md3:Md3Card>
+
+        <md3:Md3Card Classes="outlined">
           <md3:MaintenancePanel />
         </md3:Md3Card>
 

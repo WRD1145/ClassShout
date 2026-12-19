@@ -182,6 +182,20 @@ public partial class ClassroomViewModel : ObservableObject, IAsyncDisposable
         _relaySettings = LocalSettings.LoadClassroom();
         _relaySettings.EnsureUuid();
 
+        // 旧版本已有的配置不打断：只有真正还没有任何配置的新机器才弹首次引导。
+        if (!_relaySettings.OnboardingCompleted
+            && (!string.IsNullOrWhiteSpace(_relaySettings.ServerUrl)
+                || !string.IsNullOrWhiteSpace(_relaySettings.Secret)
+                || _relaySettings.AutoConnect
+                || !string.Equals(_relaySettings.ClassroomName, "教室", StringComparison.Ordinal)))
+        {
+            _relaySettings.OnboardingCompleted = true;
+        }
+
+        _isOnboardingVisible = !_relaySettings.OnboardingCompleted;
+        _telemetryEnabled = _relaySettings.TelemetryEnabled;
+        Telemetry.Apply(_telemetryEnabled, "classroom");
+
         // 检查更新：与教师端共用同一张卡片（设计层里），这边只补上"我是哪个包"。
         // 教室里那台机器常常没有外网，所以它只是"想查的时候查一下"，
         // 绝不在后台自动去问 —— 查不到也不影响任何功能。
@@ -2035,6 +2049,82 @@ public partial class ClassroomViewModel : ObservableObject, IAsyncDisposable
     [NotifyCanExecuteChangedFor(nameof(ConnectRelayCommand))]
     private string _relayServerUrl = string.Empty;
 
+    [ObservableProperty]
+    private bool _isOnboardingVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOnboardingError))]
+    private string? _onboardingError;
+
+    [ObservableProperty]
+    private bool _telemetryEnabled;
+
+    public bool HasOnboardingError => !string.IsNullOrWhiteSpace(OnboardingError);
+
+    partial void OnTelemetryEnabledChanged(bool value)
+    {
+        _relaySettings.TelemetryEnabled = value;
+        LocalSettings.SaveClassroom(_relaySettings);
+        Telemetry.Apply(value, "classroom");
+        AddLog("系统", value ? "已启用 Sentry 遥测。" : "已关闭 Sentry 遥测。");
+    }
+
+    /// <summary>首次配置引导的“完成”动作：校验并保存教室名、中继地址与遥测开关。</summary>
+    [RelayCommand]
+    private void CompleteOnboarding()
+    {
+        OnboardingError = null;
+
+        var name = (ClassroomName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            OnboardingError = "请填写教室名称。";
+            return;
+        }
+
+        var serverUrl = (RelayServerUrl ?? string.Empty).Trim();
+        if (!string.IsNullOrWhiteSpace(serverUrl))
+        {
+            if (!TryNormalizeServerUrl(serverUrl, out var normalized, out var urlError))
+            {
+                OnboardingError = urlError;
+                return;
+            }
+
+            RelayServerUrl = normalized;
+            _relaySettings.ServerUrl = normalized;
+
+            if (!_relaySettings.AutoConnect)
+            {
+                _relaySettings.AutoConnect = true;
+                OnPropertyChanged(nameof(RelayAutoConnect));
+            }
+        }
+        else
+        {
+            _relaySettings.ServerUrl = null;
+            RelayServerUrl = string.Empty;
+        }
+
+        ClassroomName = name;
+        _relaySettings.TelemetryEnabled = TelemetryEnabled;
+        _relaySettings.OnboardingCompleted = true;
+
+        if (!LocalSettings.SaveClassroom(_relaySettings))
+        {
+            OnboardingError = "配置保存失败，请检查磁盘空间与文件权限后重试。";
+            return;
+        }
+
+        IsOnboardingVisible = false;
+        AddLog("系统", "首次配置完成，之后可在设置里修改。");
+
+        if (!string.IsNullOrWhiteSpace(_relaySettings.ServerUrl))
+        {
+            BeginAutoConnect();
+        }
+    }
+
     private bool _allowUntrustedTls;
 
     /// <summary>
@@ -2233,7 +2323,8 @@ public partial class ClassroomViewModel : ObservableObject, IAsyncDisposable
         // 注意这里用 IsRelayConnected 而不是 _relay.IsConnected：启动时 _relay 还是 null
         // （它只在 ConnectRelayAsync 里创建），直接解引用会在窗口刚显示时抛空引用 ——
         // 那一版真的这么崩过，而且崩在 UI 事件里，日志只看得到"启动失败"。
-        if (!ClassroomRelaySettings.ShouldAutoConnect(
+        if (IsOnboardingVisible
+            || !ClassroomRelaySettings.ShouldAutoConnect(
                 _relaySettings, IsRelayConnected, _autoConnectStarted))
         {
             return;

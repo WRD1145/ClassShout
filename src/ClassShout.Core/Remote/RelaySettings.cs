@@ -49,6 +49,12 @@ public sealed class ClassroomRelaySettings
     [JsonIgnore]
     public bool IsConfigured => !string.IsNullOrWhiteSpace(ServerUrl) && !string.IsNullOrWhiteSpace(Uuid);
 
+    /// <summary>用户是否同意向 Sentry 发送错误与性能遥测。</summary>
+    public bool TelemetryEnabled { get; set; }
+
+    /// <summary>首次配置引导是否已经完成（完成或跳过过）。</summary>
+    public bool OnboardingCompleted { get; set; }
+
     /// <summary>
     /// 启动时该不该自动连一次。
     ///
@@ -116,6 +122,23 @@ public sealed class TeacherRelaySettings
     public string? DisplayName { get; set; }
 
     /// <summary>
+    /// 本机设置的教师名称。登录账号后优先使用账号姓名；未登录（局域网直连）时用它。
+    /// </summary>
+    public string? LocalTeacherName { get; set; }
+
+    /// <summary>局域网喊话来源里实际使用的姓名：账号姓名优先，其次本机名称。</summary>
+    [JsonIgnore]
+    public string EffectiveDisplayName => !string.IsNullOrWhiteSpace(DisplayName)
+        ? DisplayName!
+        : (string.IsNullOrWhiteSpace(LocalTeacherName) ? string.Empty : LocalTeacherName!.Trim());
+
+    /// <summary>用户是否同意向 Sentry 发送错误与性能遥测。</summary>
+    public bool TelemetryEnabled { get; set; }
+
+    /// <summary>首次配置引导是否已经完成（完成或跳过过）。</summary>
+    public bool OnboardingCompleted { get; set; }
+
+    /// <summary>
     /// 默认任教科目（服务器上那份的本地缓存）。
     ///
     /// 本地留一份是为了**局域网直连**那条路：那条路上没有服务器替我们贴来源，
@@ -141,7 +164,7 @@ public sealed class TeacherRelaySettings
     /// <param name="classroomUuid">目标教室 UUID；为空表示用默认科目。</param>
     public string ShoutNameFor(string? classroomUuid)
         => TeachingSubjects.ShoutName(
-            DisplayName ?? string.Empty,
+            EffectiveDisplayName,
             Subject,
             SubjectByClassroom,
             classroomUuid);

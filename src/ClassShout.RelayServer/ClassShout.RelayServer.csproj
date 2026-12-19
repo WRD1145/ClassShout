@@ -14,6 +14,12 @@
     <AssemblyName>ClassShout.RelayServer</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      中继服务器接入了 Sentry 错误监控。调试符号与源码内嵌进程序集，
+      发布包即使不带 .pdb 文件，生产堆栈仍能显示文件名、行号与源码片段。
+    -->
+    <DebugType>embedded</DebugType>
+    <EmbedAllSources>true</EmbedAllSources>
   </PropertyGroup>
 
   <ItemGroup>
@@ -35,6 +41,10 @@
     <EmbeddedResource Include="wwwroot\app.js" />
     <Content Remove="wwwroot\index.html;wwwroot\app.css;wwwroot\app.js" />
     <None Remove="wwwroot\index.html;wwwroot\app.css;wwwroot\app.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sentry.AspNetCore" Version="$(SentryVersion)" />
   </ItemGroup>
 
 </Project>

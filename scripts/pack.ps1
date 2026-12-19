@@ -295,15 +295,14 @@ try {
         '-c', $Configuration
         '-r', $Runtime
         "--self-contained=$selfContained"
-        '-p:DebugType=none'
     )
 
     # 三个应用各自一个子目录。它们引用同一批程序集（Core / Design），
     # 平铺在同一个目录里会互相覆盖 —— 单文件时代可以平铺，现在不行。
     $windowsApps = @(
-        @{ Name = '教室端';       Project = 'src\ClassShout.Classroom\ClassShout.Classroom.csproj'; Framework = 'net10.0-windows'; Folder = 'classroom' }
-        @{ Name = '教师端桌面头'; Project = 'src\ClassShout.Teacher.Desktop\ClassShout.Teacher.Desktop.csproj'; Framework = $null; Folder = 'teacher' }
-        @{ Name = '中继服务器';   Project = 'src\ClassShout.RelayServer\ClassShout.RelayServer.csproj'; Framework = $null; Folder = 'server' }
+        @{ Name = '教室端';       Project = 'src\ClassShout.Classroom\ClassShout.Classroom.csproj'; Framework = 'net10.0-windows'; Folder = 'classroom'; DebugType = 'none' }
+        @{ Name = '教师端桌面头'; Project = 'src\ClassShout.Teacher.Desktop\ClassShout.Teacher.Desktop.csproj'; Framework = $null; Folder = 'teacher'; DebugType = 'none' }
+        @{ Name = '中继服务器';   Project = 'src\ClassShout.RelayServer\ClassShout.RelayServer.csproj'; Framework = $null; Folder = 'server'; DebugType = 'embedded'; EmbedAllSources = $true }
     )
 
     # Framework 一列是必须的：教室端自 1.1.0 起是多目标（net10.0-windows;net10.0，
@@ -314,12 +313,18 @@ try {
         $out = Join-Path $windowsOut $item.Folder
         New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-        $args = $publishArgs
+        $appArgs = $publishArgs
         if ($item.Framework) {
-            $args = @('-f', $item.Framework) + $publishArgs
+            $appArgs = @('-f', $item.Framework) + $publishArgs
         }
 
-        & dotnet publish $item.Project @args @versionArgs -o $out --nologo -v q
+        $debugType = if ($item.DebugType) { $item.DebugType } else { 'none' }
+        $appArgs += "-p:DebugType=$debugType"
+        if ($item.EmbedAllSources) {
+            $appArgs += '-p:EmbedAllSources=true'
+        }
+
+        & dotnet publish $item.Project @appArgs @versionArgs -o $out --nologo -v q
         if ($LASTEXITCODE -ne 0) {
             throw "$($item.Name) 发布失败（退出码 $LASTEXITCODE）"
         }
@@ -357,7 +362,17 @@ try {
         $serverLinuxOut = Join-Path $linuxOut 'server'
         New-Item -ItemType Directory -Force -Path $serverLinuxOut | Out-Null
 
-        & dotnet publish 'src\ClassShout.RelayServer\ClassShout.RelayServer.csproj' @linuxArgs @versionArgs -o $serverLinuxOut --nologo -v q
+        # 中继服务器接入了 Sentry：把 PDB（含源码）内嵌进程序集，发布包不带 .pdb 也能
+        # 在生产堆栈里看到文件名、行号与源码片段。教室端/教师端不接入，继续用 none。
+        $serverLinuxArgs = @(
+            '-c', $Configuration
+            '-r', $linuxRuntime
+            '--self-contained=false'
+            '-p:DebugType=embedded'
+            '-p:EmbedAllSources=true'
+        )
+
+        & dotnet publish 'src\ClassShout.RelayServer\ClassShout.RelayServer.csproj' @serverLinuxArgs @versionArgs -o $serverLinuxOut --nologo -v q
         if ($LASTEXITCODE -ne 0) {
             throw "Linux 服务器发布失败（退出码 $LASTEXITCODE）"
         }

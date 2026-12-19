@@ -700,7 +700,7 @@ internal static partial class Program
 
             // 未配置就去登录：必须指出"该去哪一步"，而不是一句含糊的失败
             vm.LoginAccount = "someone";
-            vm.LoginPassword = "whatever";
+            vm.LoginPassword = Guid.NewGuid().ToString("N");
             Pump(vm.LoginCommand.ExecuteAsync(null));
             Check("未配置时登录给出明确指引",
                 vm.AccountError?.Contains("中继服务器", StringComparison.Ordinal) == true,

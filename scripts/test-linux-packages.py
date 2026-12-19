@@ -5,8 +5,9 @@ import hashlib
 import json
 import os
 import platform
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -67,11 +68,59 @@ def extract_rpm(archive, destination):
         elif stat.S_ISREG(mode):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data[position:position + size])
-            path.chmod(mode & 0o777)
+            # 只保留"可执行 / 不可执行"的常规权限，不照抄归档里的组/其他写位。
+            path.chmod(0o755 if mode & stat.S_IXUSR else 0o644)
         else:
             raise ValueError("RPM 存在未预期的特殊文件。")
         position = (position + size + 3) & ~3
     raise ValueError("RPM 缺少归档结束标记。")
+
+
+def safe_target(root, name):
+    """把归档成员名限制在解压目录内；绝对路径、`..` 与目录外结果都拒绝。"""
+    relative = PurePosixPath(name.replace("\\", "/"))
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("归档成员路径越界。")
+    target = (root / Path(*relative.parts)).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError("归档成员路径越界。")
+    return target
+
+
+def extract_tar_safely(archive, destination):
+    """只解出常规文件与目录，不跟随链接、不照抄危险权限位。"""
+    destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve()
+    for member in archive.getmembers():
+        target = safe_target(root, member.name)
+        if member.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if member.issym() or member.islnk() or not member.isfile():
+            raise ValueError("tar 存在未预期的特殊文件或链接。")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = archive.extractfile(member)
+        if source is None:
+            raise ValueError("tar 成员无法读取。")
+        with source, target.open("wb") as output:
+            shutil.copyfileobj(source, output)
+        target.chmod(0o755 if member.mode & stat.S_IXUSR else 0o644)
+
+
+def extract_zip_safely(archive, destination):
+    """更新包只应包含常规文件；逐项校验路径后再写入磁盘。"""
+    destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve()
+    for info in archive.infolist():
+        target = safe_target(root, info.filename)
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise ValueError("更新包包含符号链接。")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(info) as source, target.open("wb") as output:
+            shutil.copyfileobj(source, output)
 
 
 def main(directory, architecture):
@@ -81,7 +130,7 @@ def main(directory, architecture):
         root = Path(folder)
         tar = root / "tar"
         with tarfile.open(directory / f"{product}.tar.gz") as archive:
-            archive.extractall(tar, filter="data")
+            extract_tar_safely(archive, tar)
         probe(tar / "ClassShout.Classroom/ClassShout.Classroom", root / "tar-state")
         for kind in ("deb", "rpm"):
             destination = root / kind
@@ -98,7 +147,7 @@ def main(directory, architecture):
         probe(directory / f"{product}.AppImage", root / "appimage-state")
         payload = root / "payload"
         with zipfile.ZipFile(directory / f"{product}-update.zip") as archive:
-            archive.extractall(payload)
+            extract_zip_safely(archive, payload)
         manifest = json.loads((payload / "classshout-update.json").read_text())
         for file in manifest["files"]:
             path = payload / file["path"]

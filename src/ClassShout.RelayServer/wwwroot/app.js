@@ -39,21 +39,46 @@ function toast(message) {
 
 function setBanner(id, message, kind) {
   const el = document.getElementById(id);
-  if (!message) { el.className = 'hidden'; el.innerHTML = ''; return; }
+  if (!message) { el.className = 'hidden'; clearNode(el); return; }
   el.className = 'banner ' + (kind || 'error');
   el.textContent = message;
 }
 
-/// 允许 HTML 的横幅。
+/// 把几行文字逐条摆出来的横幅（见 submitTeacherCall）。
 ///
-/// 只给"要把拼出来的那几句话一条条摆出来"的地方用（见 submitTeacherCall），
-/// 而且调用方必须**逐段 escapeHtml 过** —— 这里不做转义，是因为它要的就是
-/// 分行的结构；把未转义的字符串传进来就是注入。
-function setBannerHtml(id, html) {
+/// 仍然只接受纯文本数组：内容一律走 textContent，不拼 HTML 字符串。
+function setBannerLines(id, message, lines) {
   const el = document.getElementById(id);
-  if (!html) { el.className = 'hidden'; el.innerHTML = ''; return; }
+  if (!message && (!lines || lines.length === 0)) { el.className = 'hidden'; clearNode(el); return; }
   el.className = 'banner ok';
-  el.innerHTML = html;
+  clearNode(el);
+  el.appendChild(document.createTextNode(message || ''));
+  if (lines && lines.length > 0) {
+    const preview = make('div', { className: 'call-preview' });
+    for (const line of lines) preview.appendChild(make('div', { text: line }));
+    el.appendChild(preview);
+  }
+}
+
+function clearNode(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+/// 创建元素并把文本/属性直接写进 DOM，不经过 HTML 解析。
+function make(tag, options = {}, children = []) {
+  const node = document.createElement(tag);
+  if (options.className) node.className = options.className;
+  if (options.text !== undefined && options.text !== null) node.textContent = String(options.text);
+  if (options.attrs) {
+    for (const [name, value] of Object.entries(options.attrs)) {
+      if (value !== undefined && value !== null) node.setAttribute(name, String(value));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+  }
+  return node;
 }
 
 /* ---------- 登录 ---------- */
@@ -138,6 +163,7 @@ async function enterConsole() {
   await loadClassrooms();
   await loadUsers();
   await loadBindings();
+  await loadTelemetrySetting();
 }
 
 /* ---------- 老师视图 ---------- */
@@ -223,29 +249,42 @@ async function loadTeacherClassrooms() {
   renderRosterClassroomPicker();
 
   if (!list || list.length === 0) {
-    host.innerHTML = '<div class="empty">管理员还没有把班级授权给你。' +
-      '让管理员在控制台的「教室」页点「授权给老师」，或者用分享链接把班级加到你的账号下。</div>';
+    clearNode(host);
+    host.appendChild(make('div', {
+      className: 'empty',
+      text: '管理员还没有把班级授权给你。让管理员在控制台的「教室」页点「授权给老师」，' +
+        '或者用分享链接把班级加到你的账号下。'
+    }));
     return;
   }
 
-  host.innerHTML =
-    '<table><thead><tr>' +
-    '<th></th><th>班级</th><th>状态</th><th>最近活动</th>' +
-    '</tr></thead><tbody>' +
-    list.map(c => {
-      const checked = teacherSelection[c.uuid] ? ' checked' : '';
-      const status = c.online
-        ? '<span class="chip ok">在线</span>'
-        : '<span class="chip">离线</span>';
-
-      return '<tr>' +
-        '<td><input type="checkbox" data-teacher-classroom="' + escapeAttr(c.uuid) + '"' + checked + '></td>' +
-        '<td>' + escapeHtml(c.name) + '</td>' +
-        '<td>' + status + '</td>' +
-        '<td>' + fmtTime(c.lastSeenAt) + '</td>' +
-        '</tr>';
-    }).join('') +
-    '</tbody></table>';
+  const table = make('table', {}, [
+    make('thead', {}, [
+      make('tr', {}, [
+        make('th'),
+        make('th', { text: '班级' }),
+        make('th', { text: '状态' }),
+        make('th', { text: '最近活动' })
+      ])
+    ])
+  ]);
+  const tbody = make('tbody');
+  for (const c of list) {
+    const input = make('input', { attrs: { type: 'checkbox', 'data-teacher-classroom': c.uuid } });
+    input.checked = !!teacherSelection[c.uuid];
+    const status = c.online
+      ? make('span', { className: 'chip ok', text: '在线' })
+      : make('span', { className: 'chip', text: '离线' });
+    tbody.appendChild(make('tr', {}, [
+      make('td', {}, [input]),
+      make('td', { text: c.name }),
+      make('td', {}, [status]),
+      make('td', { text: fmtTime(c.lastSeenAt) })
+    ]));
+  }
+  table.appendChild(tbody);
+  clearNode(host);
+  host.appendChild(table);
 
   // 勾选状态记在 teacherSelection 里：列表一重建，勾过的还在
   host.querySelectorAll('input[data-teacher-classroom]').forEach(input => {
@@ -342,7 +381,8 @@ function renderRosterClassroomPicker() {
   if (list.length === 0) {
     // 一个班都没有时也要把选择框清干净：留着上一位老师选的班，比空着更糟
     rosterClassroomUuid = '';
-    select.innerHTML = '<option value="">（还没有班级）</option>';
+    clearNode(select);
+    select.appendChild(make('option', { text: '（还没有班级）', attrs: { value: '' } }));
     return;
   }
 
@@ -351,10 +391,15 @@ function renderRosterClassroomPicker() {
   }
 
   // 强制名单的班直接标在名字后面：老师换班之前就该知道这个班能不能用自己那份名单
-  select.innerHTML = list.map(c =>
-    '<option value="' + escapeAttr(c.uuid) + '"' + (c.uuid === rosterClassroomUuid ? ' selected' : '') + '>' +
-    escapeHtml(c.name) + (c.rosterEnforced ? '（班主任强制名单）' : '') +
-    '</option>').join('');
+  clearNode(select);
+  for (const c of list) {
+    const option = make('option', {
+      text: c.name + (c.rosterEnforced ? '（班主任强制名单）' : '')
+    });
+    option.value = c.uuid;
+    option.selected = c.uuid === rosterClassroomUuid;
+    select.appendChild(option);
+  }
 }
 
 /// 换班就要换名单。
@@ -412,25 +457,28 @@ async function loadTeacherRoster() {
   const templates = snapshot.templates || [];
   const activeTemplate = templates.find(t => t.id === snapshot.activeTemplateId) || templates[0];
 
-  templateSelect.innerHTML = templates.length === 0
-    ? '<option value="">（服务器上没有模板）</option>'
-    : templates.map(t => {
-        const selected = activeTemplate && t.id === activeTemplate.id ? ' selected' : '';
-        return '<option value="' + escapeAttr(t.id) + '"' + selected + '>' +
-          escapeHtml(t.name) + '</option>';
-      }).join('');
+  clearNode(templateSelect);
+  if (templates.length === 0) {
+    templateSelect.appendChild(make('option', { text: '（服务器上没有模板）', attrs: { value: '' } }));
+  } else {
+    for (const t of templates) {
+      const option = make('option', { text: t.name });
+      option.value = t.id;
+      option.selected = !!(activeTemplate && t.id === activeTemplate.id);
+      templateSelect.appendChild(option);
+    }
+  }
 
-  list.innerHTML = active.students.map(s => {
-    const checked = callSelection[s.id] ? ' checked' : '';
+  clearNode(list);
+  for (const s of active.students) {
+    const input = make('input', { attrs: { type: 'checkbox', 'data-call-student': s.id } });
+    input.checked = !!callSelection[s.id];
     // 与 App 里的名单页显示同一组字段：学号、简写、小组、性别
     const detail = [s.studentNo, s.shortName, s.group, s.gender].filter(Boolean).join('，');
-
-    return '<div class="pick-row">' +
-      '<input type="checkbox" data-call-student="' + escapeAttr(s.id) + '"' + checked + '>' +
-      '<span>' + escapeHtml(s.name) + '</span>' +
-      (detail ? '<span class="pick-detail">（' + escapeHtml(detail) + '）</span>' : '') +
-      '</div>';
-  }).join('');
+    const children = [input, make('span', { text: s.name })];
+    if (detail) children.push(make('span', { className: 'pick-detail', text: '（' + detail + '）' }));
+    list.appendChild(make('div', { className: 'pick-row' }, children));
+  }
 
   list.querySelectorAll('input[data-call-student]').forEach(input => {
     input.addEventListener('change', () => {
@@ -572,14 +620,10 @@ async function submitTeacherCall(preview) {
   }
 
   // 拼出来的那几句话原样摆出来：老师要能看见"到底喊了什么"，
-  // 而不是只看到一句"已发送"。每一段动态内容都先 escapeHtml。
-  const lines = (result.messages || [])
-    .map(m => '<div>' + escapeHtml(m) + '</div>')
-    .join('');
-
-  setBannerHtml('callResult',
-    escapeHtml(preview ? '预览（还没有发出去）' : (result.message || '已发送')) +
-    (lines ? '<div class="call-preview">' + lines + '</div>' : ''));
+  // 而不是只看到一句"已发送"。纯文本走 textContent，不拼 HTML。
+  setBannerLines('callResult',
+    preview ? '预览（还没有发出去）' : (result.message || '已发送'),
+    Array.isArray(result.messages) ? result.messages : []);
 }
 
 /* ---------- 教室回复 ----------
@@ -703,38 +747,45 @@ function renderReplies() {
   if (!host) return;
 
   if (replyEntries.length === 0) {
-    host.innerHTML = '<div class="empty">还没有收到回复。勾上「可喊话的班级」里的班级，' +
-      '教室回的话就会出现在这里。</div>';
+    clearNode(host);
+    host.appendChild(make('div', {
+      className: 'empty',
+      text: '还没有收到回复。勾上「可喊话的班级」里的班级，教室回的话就会出现在这里。'
+    }));
     return;
   }
 
-  host.innerHTML = replyEntries.map(entry => {
+  clearNode(host);
+  for (const entry of replyEntries) {
     const label = replyKindLabel(entry.kind);
     const time = replyTimeText(entry.id);
     const duration = replyDurationText(entry.durationMs);
+
+    const children = [
+      make('div', { className: 'reply-head' }, [
+        make('span', { className: 'reply-from', text: entry.from }),
+        make('span', { className: 'chip info', text: label }),
+        make('span', { className: 'muted-inline', text: time })
+      ]),
+      make('div', { className: 'reply-text', text: entry.text })
+    ];
 
     // 语音回复：一个播放按钮加时长。为什么不用 <audio src="data:audio/wav;base64,...">：
     // 本服务器的 CSP 是 default-src 'none' 且没有写 media-src（见 WebUi.cs），
     // 浏览器会把 data: 的音频源直接拦掉，界面上只会留下一个点不动的播放器。
     // 改成在脚本里解码这段 WAV 再播（playReplyAudio），CSP 管不到它。
-    const voice = entry.kind === 'voice'
-      ? '<div class="reply-extra">' +
-          '<button class="tonal small" data-action="reply-play"' +
-            ' data-reply-id="' + escapeAttr(entry.key) + '">播放语音</button>' +
-          (duration ? '<span class="muted-inline">' + escapeHtml(duration) + '</span>' : '') +
-        '</div>'
-      : '';
+    if (entry.kind === 'voice') {
+      const voiceChildren = [make('button', {
+        className: 'tonal small',
+        text: '播放语音',
+        attrs: { 'data-action': 'reply-play', 'data-reply-id': entry.key }
+      })];
+      if (duration) voiceChildren.push(make('span', { className: 'muted-inline', text: duration }));
+      children.push(make('div', { className: 'reply-extra' }, voiceChildren));
+    }
 
-    return '<div class="reply-row">' +
-      '<div class="reply-head">' +
-        '<span class="reply-from">' + escapeHtml(entry.from) + '</span>' +
-        '<span class="chip info">' + escapeHtml(label) + '</span>' +
-        '<span class="muted-inline">' + escapeHtml(time) + '</span>' +
-      '</div>' +
-      '<div class="reply-text">' + escapeHtml(entry.text) + '</div>' +
-      voice +
-      '</div>';
-  }).join('');
+    host.appendChild(make('div', { className: 'reply-row' }, children));
+  }
 }
 
 /// 未读数。就挂在面板标题后面。
@@ -1155,12 +1206,13 @@ function renderHeadTeacherClassrooms() {
   const host = document.getElementById('headTeacherList');
   if (!host) return;
 
-  host.innerHTML = headTeacherClassrooms.map(c => {
+  clearNode(host);
+  for (const c of headTeacherClassrooms) {
     // 变量名不能以 on 开头：那会撞上"内联事件属性"的结构性检查（on* =），
     // 而那个检查宁可误报也不能漏报 —— 见 scripts/smoke-webui.mjs
     const statusChip = c.online
-      ? '<span class="chip ok">在线</span>'
-      : '<span class="chip">离线</span>';
+      ? make('span', { className: 'chip ok', text: '在线' })
+      : make('span', { className: 'chip', text: '离线' });
 
     // 名单状态那一行由 loadClassroomRosterState 填：先把位置留出来
     const stateId = 'ht-roster-state-' + c.uuid;
@@ -1168,68 +1220,140 @@ function renderHeadTeacherClassrooms() {
     const enforceId = 'ht-enforce-' + c.uuid;
     const grantId = 'ht-grant-' + c.uuid;
 
-    const rows = (c.teachers || []).map(t => {
-      const badge = t.asHeadTeacher ? ' <span class="chip info">班主任</span>' : '';
+    const rows = [];
+    for (const t of (c.teachers || [])) {
       // 科目与用户名都摆出来：同一所学校里重名的老师很常见，
       // 班主任要收回权限时得先确认这一行是哪一位。
       const detail = [t.username, t.subject].filter(Boolean).join('，');
 
-      return '<tr>' +
-        '<td>' + escapeHtml(t.displayName) + badge +
-          (detail ? ' <span class="muted-inline">' + escapeHtml(detail) + '</span>' : '') + '</td>' +
-        '<td>' + fmtTime(t.grantedAt) + '</td>' +
-        '<td class="cell-actions-plain">' +
-          // 班主任那一行没有「收回」：班主任的任免只在管理员手里。
-          // 否则一位班主任可以给自己拉一个"班主任同伴"，两人的权限互相兜底。
-          (t.asHeadTeacher ? '' :
-            '<button class="outlined small" data-action="head-teacher-revoke"' +
-            ' data-uuid="' + escapeAttr(c.uuid) + '"' +
-            ' data-user-id="' + escapeAttr(t.userId) + '"' +
-            ' data-user-name="' + escapeAttr(t.displayName) + '"' +
-            ' data-classroom-name="' + escapeAttr(c.name) + '">收回</button>') +
-        '</td>' +
-        '</tr>';
-    }).join('');
+      const teacherCell = make('td');
+      teacherCell.appendChild(document.createTextNode(t.displayName));
+      if (t.asHeadTeacher) {
+        teacherCell.appendChild(document.createTextNode(' '));
+        teacherCell.appendChild(make('span', { className: 'chip info', text: '班主任' }));
+      }
+      if (detail) {
+        teacherCell.appendChild(document.createTextNode(' '));
+        teacherCell.appendChild(make('span', { className: 'muted-inline', text: detail }));
+      }
 
-    return '<div class="ht-card">' +
-      '<h3>' + escapeHtml(c.name) + ' ' + statusChip + '</h3>' +
-      '<p class="muted ht-state" id="' + escapeAttr(stateId) + '">名单状态读取中…</p>' +
+      const actionCell = make('td', { className: 'cell-actions-plain' });
+      // 班主任那一行没有「收回」：班主任的任免只在管理员手里。
+      // 否则一位班主任可以给自己拉一个"班主任同伴"，两人的权限互相兜底。
+      if (!t.asHeadTeacher) {
+        actionCell.appendChild(make('button', {
+          className: 'outlined small',
+          text: '收回',
+          attrs: {
+            'data-action': 'head-teacher-revoke',
+            'data-uuid': c.uuid,
+            'data-user-id': t.userId,
+            'data-user-name': t.displayName,
+            'data-classroom-name': c.name
+          }
+        }));
+      }
 
-      // 名单输入框与 App 的「名单」页是同一套格式与同一份解析器（Core 的 RosterCsv），
-      // 所以这里的提示也照着它写：只有姓名必填，其余四项留空就行。
-      '<label for="' + escapeAttr(csvId) + '">上传这个班统一使用的名单' +
-        '（每行一位学生：姓名,学号,简写,小组,性别 —— 只有姓名是必填，后面四项留空就行；' +
-        '可以直接从 Excel 里复制粘贴，带表头也没关系）</label>' +
-      '<textarea id="' + escapeAttr(csvId) + '" rows="5" spellcheck="false"' +
-        ' placeholder="姓名,学号,简写,小组,性别&#10;张三,01,小张,第一组,男"></textarea>' +
+      rows.push(make('tr', {}, [
+        teacherCell,
+        make('td', { text: fmtTime(t.grantedAt) }),
+        actionCell
+      ]));
+    }
 
-      '<div class="row-actions mt-20">' +
-        '<button class="tonal small" data-action="head-teacher-roster-save"' +
-          ' data-uuid="' + escapeAttr(c.uuid) + '">上传名单</button>' +
-      '</div>' +
+    const card = make('div', { className: 'ht-card' });
+    const title = make('h3');
+    title.appendChild(document.createTextNode(c.name + ' '));
+    title.appendChild(statusChip);
+    card.appendChild(title);
+    card.appendChild(make('p', {
+      className: 'muted ht-state',
+      text: '名单状态读取中…',
+      attrs: { id: stateId }
+    }));
 
-      '<label class="inline-check" for="' + escapeAttr(enforceId) + '">' +
-        '<input id="' + escapeAttr(enforceId) + '" type="checkbox"> 强制本班使用这份名单' +
-      '</label>' +
-      '<p class="muted">勾上之后这个班的任课老师只能用它，不能再上传自己的。' +
-        '不勾时它只是一份默认名单：谁没传自己那份就用它，传了自己的就用自己的。</p>' +
+    // 名单输入框与 App 的「名单」页是同一套格式与同一份解析器（Core 的 RosterCsv），
+    // 所以这里的提示也照着它写：只有姓名必填，其余四项留空就行。
+    card.appendChild(make('label', {
+      text: '上传这个班统一使用的名单（每行一位学生：姓名,学号,简写,小组,性别 —— ' +
+        '只有姓名是必填，后面四项留空就行；可以直接从 Excel 里复制粘贴，带表头也没关系）',
+      attrs: { for: csvId }
+    }));
+    card.appendChild(make('textarea', {
+      attrs: {
+        id: csvId,
+        rows: '5',
+        spellcheck: 'false',
+        placeholder: '姓名,学号,简写,小组,性别\n张三,01,小张,第一组,男'
+      }
+    }));
 
-      '<h4>已授权的老师</h4>' +
-      (rows
-        ? '<table><thead><tr><th>老师</th><th>授权时间</th><th></th></tr></thead><tbody>' +
-          rows + '</tbody></table>'
-        : '<p class="muted">这个班还没有授权给别的老师。在下面填他的账号 Id 或姓名即可。</p>') +
+    card.appendChild(make('div', { className: 'row-actions mt-20' }, [
+      make('button', {
+        className: 'tonal small',
+        text: '上传名单',
+        attrs: { 'data-action': 'head-teacher-roster-save', 'data-uuid': c.uuid }
+      })
+    ]));
 
-      '<label for="' + escapeAttr(grantId) + '">授权给（账号 Id 或姓名）</label>' +
-      '<div class="inline-form">' +
-        '<input id="' + escapeAttr(grantId) + '" type="text" autocomplete="off"' +
-          ' placeholder="例如 zhangsan 或 张老师">' +
-        '<button class="tonal small" data-action="head-teacher-grant"' +
-          ' data-uuid="' + escapeAttr(c.uuid) + '"' +
-          ' data-name="' + escapeAttr(c.name) + '">授权</button>' +
-      '</div>' +
-      '</div>';
-  }).join('');
+    card.appendChild(make('label', {
+      className: 'inline-check',
+      attrs: { for: enforceId }
+    }, [
+      make('input', { attrs: { id: enforceId, type: 'checkbox' } }),
+      ' 强制本班使用这份名单'
+    ]));
+    card.appendChild(make('p', {
+      className: 'muted',
+      text: '勾上之后这个班的任课老师只能用它，不能再上传自己的。' +
+        '不勾时它只是一份默认名单：谁没传自己那份就用它，传了自己的就用自己的。'
+    }));
+
+    card.appendChild(make('h4', { text: '已授权的老师' }));
+    if (rows.length > 0) {
+      card.appendChild(make('table', {}, [
+        make('thead', {}, [
+          make('tr', {}, [
+            make('th', { text: '老师' }),
+            make('th', { text: '授权时间' }),
+            make('th')
+          ])
+        ]),
+        make('tbody', {}, rows)
+      ]));
+    } else {
+      card.appendChild(make('p', {
+        className: 'muted',
+        text: '这个班还没有授权给别的老师。在下面填他的账号 Id 或姓名即可。'
+      }));
+    }
+
+    card.appendChild(make('label', {
+      text: '授权给（账号 Id 或姓名）',
+      attrs: { for: grantId }
+    }));
+    card.appendChild(make('div', { className: 'inline-form' }, [
+      make('input', {
+        attrs: {
+          id: grantId,
+          type: 'text',
+          autocomplete: 'off',
+          placeholder: '例如 zhangsan 或 张老师'
+        }
+      }),
+      make('button', {
+        className: 'tonal small',
+        text: '授权',
+        attrs: {
+          'data-action': 'head-teacher-grant',
+          'data-uuid': c.uuid,
+          'data-name': c.name
+        }
+      })
+    ]));
+
+    host.appendChild(card);
+  }
 
   // 强制开关：勾上/取消都立刻生效（服务器那边就是这个开关本身）。
   // 这里用 change 而不是 data-action：复选框的默认动作是"切换自己"，
@@ -1446,12 +1570,49 @@ async function revokeHeadTeacherBinding(uuid, userId, userName, classroomName) {
 
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  ['overview', 'classrooms', 'users', 'bindings', 'help'].forEach(t => {
+  ['overview', 'classrooms', 'users', 'bindings', 'settings', 'help'].forEach(t => {
     document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
   });
 }
 
 /* ---------- 概览 ---------- */
+
+async function loadTelemetrySetting() {
+  const box = document.getElementById('sentryTelemetry');
+  if (!box) return;
+
+  const status = document.getElementById('sentryTelemetryStatus');
+  try {
+    const data = await apiJson('/api/console/telemetry');
+    box.checked = !!(data && data.enabled);
+    if (status) status.textContent = box.checked ? '当前已启用' : '当前已关闭';
+  } catch (e) {
+    if (status) status.textContent = '读取遥测设置失败：' + e.message;
+  }
+}
+
+async function saveTelemetrySetting(enabled) {
+  const box = document.getElementById('sentryTelemetry');
+  const status = document.getElementById('sentryTelemetryStatus');
+
+  try {
+    const result = await apiJson('/api/console/telemetry', {
+      method: 'POST',
+      body: JSON.stringify({ enabled })
+    });
+    if (!result || !result.ok) {
+      throw new Error((result && result.error) || '保存失败。');
+    }
+
+    if (box) box.checked = !!result.enabled;
+    if (status) status.textContent = result.enabled ? '当前已启用' : '当前已关闭';
+    toast(result.enabled ? '已启用 Sentry 遥测。' : '已关闭 Sentry 遥测。');
+  } catch (e) {
+    if (box) box.checked = !enabled;
+    if (status) status.textContent = '修改失败：' + e.message;
+    toast('修改遥测设置失败。');
+  }
+}
 
 async function loadOverview() {
   const data = await apiJson('/api/console/overview');
@@ -1461,9 +1622,14 @@ async function loadOverview() {
     { num: data.onlineTeachers, label: '当前在线教师端' },
     { num: data.bindings, label: '班级授权' }
   ];
-  document.getElementById('stats').innerHTML = stats.map(s =>
-    '<div class="stat"><div class="num">' + s.num + '</div><div class="label">' + s.label + '</div></div>'
-  ).join('');
+  const statsHost = document.getElementById('stats');
+  clearNode(statsHost);
+  for (const s of stats) {
+    statsHost.appendChild(make('div', { className: 'stat' }, [
+      make('div', { className: 'num', text: s.num }),
+      make('div', { className: 'label', text: s.label })
+    ]));
+  }
 
   if (data.adminPasswordIsInitial) {
     setBanner('consoleBanner',
@@ -1472,7 +1638,7 @@ async function loadOverview() {
     setBanner('consoleBanner', '');
   }
 
-  // 用 textContent 而不是 innerHTML：这里没有任何需要标记的内容，
+  // 一律用 textContent：这里没有任何需要标记的内容，
   // 不给未来的改动留下把服务器返回值当 HTML 解析的机会。
   const meta = document.getElementById('serverMeta');
   if (meta) {
@@ -1496,40 +1662,80 @@ async function loadClassrooms() {
   const host = document.getElementById('classroomList');
 
   if (!list || list.length === 0) {
-    host.innerHTML = '<div class="empty">还没有教室连接过本服务器。</div>';
+    clearNode(host);
+    host.appendChild(make('div', { className: 'empty', text: '还没有教室连接过本服务器。' }));
     return;
   }
 
-  host.innerHTML =
-    '<table><thead><tr>' +
-    '<th></th><th>教室名</th><th>UUID</th><th>在线教师</th><th>注册时间</th><th>最后在线</th><th></th>' +
-    '</tr></thead><tbody>' +
-    list.map(c =>
-      '<tr>' +
-      '<td><input type="checkbox" class="share-pick" value="' + escapeAttr(c.uuid) + '"></td>' +
-      '<td>' + escapeHtml(c.name) + '</td>' +
-      '<td class="mono">' + escapeHtml(c.uuid) + '</td>' +
-      '<td>' + (c.onlineTeachers > 0
-        ? '<span class="chip ok">在线 ' + c.onlineTeachers + ' 人</span>'
-        : '<span class="chip">无人在线</span>')
-        + (c.boundTeachers > c.onlineTeachers
-          ? ' <span class="muted-inline">绑定 ' + c.boundTeachers + '</span>'
-          : '') + '</td>' +
-      '<td>' + fmtTime(c.registeredAt) + '</td>' +
-      '<td>' + fmtTime(c.lastSeenAt) + '</td>' +
-      '<td class="cell-actions">' +
-        '<button class="tonal small" data-action="shout"' +
-          ' data-uuid="' + escapeAttr(c.uuid) + '"' +
-          ' data-name="' + escapeAttr(c.name) + '">喊话</button>' +
-        '<button class="tonal small" data-action="grant"' +
-          ' data-uuid="' + escapeAttr(c.uuid) + '"' +
-          ' data-name="' + escapeAttr(c.name) + '">授权给老师</button>' +
-        '<button class="danger small" data-action="delete-classroom"' +
-          ' data-uuid="' + escapeAttr(c.uuid) + '"' +
-          ' data-name="' + escapeAttr(c.name) + '">删除</button></td>' +
-      '</tr>'
-    ).join('') +
-    '</tbody></table>';
+  const table = make('table', {}, [
+    make('thead', {}, [
+      make('tr', {}, [
+        make('th'),
+        make('th', { text: '教室名' }),
+        make('th', { text: 'UUID' }),
+        make('th', { text: '在线教师' }),
+        make('th', { text: '注册时间' }),
+        make('th', { text: '最后在线' }),
+        make('th')
+      ])
+    ])
+  ]);
+  const tbody = make('tbody');
+  for (const c of list) {
+    // 变量名不能以 on 开头：那会撞上"内联事件属性"的结构性检查（on* =）。
+    const teacherStatusCell = make('td');
+    if (c.onlineTeachers > 0) {
+      teacherStatusCell.appendChild(make('span', {
+        className: 'chip ok',
+        text: '在线 ' + c.onlineTeachers + ' 人'
+      }));
+    } else {
+      teacherStatusCell.appendChild(make('span', { className: 'chip', text: '无人在线' }));
+    }
+    if (c.boundTeachers > c.onlineTeachers) {
+      teacherStatusCell.appendChild(document.createTextNode(' '));
+      teacherStatusCell.appendChild(make('span', {
+        className: 'muted-inline',
+        text: '绑定 ' + c.boundTeachers
+      }));
+    }
+
+    const actionCell = make('td', { className: 'cell-actions' }, [
+      make('button', {
+        className: 'tonal small',
+        text: '喊话',
+        attrs: { 'data-action': 'shout', 'data-uuid': c.uuid, 'data-name': c.name }
+      }),
+      make('button', {
+        className: 'tonal small',
+        text: '授权给老师',
+        attrs: { 'data-action': 'grant', 'data-uuid': c.uuid, 'data-name': c.name }
+      }),
+      make('button', {
+        className: 'danger small',
+        text: '删除',
+        attrs: { 'data-action': 'delete-classroom', 'data-uuid': c.uuid, 'data-name': c.name }
+      })
+    ]);
+
+    tbody.appendChild(make('tr', {}, [
+      make('td', {}, [
+        make('input', {
+          className: 'share-pick',
+          attrs: { type: 'checkbox', value: c.uuid }
+        })
+      ]),
+      make('td', { text: c.name }),
+      make('td', { className: 'mono', text: c.uuid }),
+      teacherStatusCell,
+      make('td', { text: fmtTime(c.registeredAt) }),
+      make('td', { text: fmtTime(c.lastSeenAt) }),
+      actionCell
+    ]));
+  }
+  table.appendChild(tbody);
+  clearNode(host);
+  host.appendChild(table);
 }
 
 async function deleteClassroom(uuid, name) {
@@ -1552,48 +1758,80 @@ async function loadUsers() {
   const host = document.getElementById('userList');
 
   if (!list || list.length === 0) {
-    host.innerHTML = '<div class="empty">还没有老师注册账号。</div>';
+    clearNode(host);
+    host.appendChild(make('div', { className: 'empty', text: '还没有老师注册账号。' }));
     return;
   }
 
-  host.innerHTML =
-    '<table><thead><tr>' +
-    '<th>姓名</th><th>任教科目</th><th>角色</th><th>用户名</th><th>邮箱</th><th>状态</th><th>注册时间</th><th>最后登录</th><th></th>' +
-    '</tr></thead><tbody>' +
-    list.map(u => {
+  const table = make('table', {}, [
+    make('thead', {}, [
+      make('tr', {}, [
+        make('th', { text: '姓名' }),
+        make('th', { text: '任教科目' }),
+        make('th', { text: '角色' }),
+        make('th', { text: '用户名' }),
+        make('th', { text: '邮箱' }),
+        make('th', { text: '状态' }),
+        make('th', { text: '注册时间' }),
+        make('th', { text: '最后登录' }),
+        make('th')
+      ])
+    ])
+  ]);
+  const tbody = make('tbody');
+  for (const u of list) {
       const status = u.disabled
-        ? '<span class="chip bad">已停用</span>'
-        : '<span class="chip ok">正常</span>';
+        ? make('span', { className: 'chip bad', text: '已停用' })
+        : make('span', { className: 'chip ok', text: '正常' });
 
       // 内置管理员没有"停用"这个动作：它不是用户库里的一条记录，
       // 停掉等于把自己锁在控制台外面，所以那个按钮对它干脆不出现。
-      const rowActions =
-        '<button class="tonal small" data-action="reset"' +
-          ' data-id="' + escapeAttr(u.id) + '"' +
-          ' data-name="' + escapeAttr(u.displayName) + '">重置口令</button>' +
-        (u.isAdmin ? '' :
-          '<button class="outlined small" data-action="toggle-disabled"' +
-            ' data-id="' + escapeAttr(u.id) + '"' +
-            ' data-disabled="' + (!u.disabled) + '">' +
-            (u.disabled ? '启用' : '停用') + '</button>');
+      const rowActions = [
+        make('button', {
+          className: 'tonal small',
+          text: '重置口令',
+          attrs: { 'data-action': 'reset', 'data-id': u.id, 'data-name': u.displayName }
+        })
+      ];
+      if (!u.isAdmin) {
+        rowActions.push(make('button', {
+          className: 'outlined small',
+          text: u.disabled ? '启用' : '停用',
+          attrs: {
+            'data-action': 'toggle-disabled',
+            'data-id': u.id,
+            'data-disabled': String(!u.disabled)
+          }
+        }));
+      }
 
       // 科目是教师端注册时填的，喊话来源会显示成"数学张老师"。
       // 控制台上单列一列，是因为同一所学校里重名的老师很常见，
       // 光看姓名分不清哪个账号该授权哪间教室。
       // 「改科目」这个动作也是为它准备的：注册时留空之后，别处就没地方补了；
       // 同一位老师在不同班教不同科目，也在那个对话框里按班级填。
-      const subjectText = u.subject
-        ? escapeHtml(u.subject) + (u.subjectByClassroom && Object.keys(u.subjectByClassroom).length > 0
-            ? ' <span class="muted-inline">另 ' + Object.keys(u.subjectByClassroom).length + ' 个班不同</span>'
-            : '')
-        : (u.subjectByClassroom && Object.keys(u.subjectByClassroom).length > 0
-            ? '<span class="muted-inline">按班级指定</span>'
-            : '—');
+      const subjectCell = make('td');
+      const hasPerClassroomSubject = u.subjectByClassroom && Object.keys(u.subjectByClassroom).length > 0;
+      if (u.subject) {
+        subjectCell.appendChild(document.createTextNode(u.subject));
+        if (hasPerClassroomSubject) {
+          subjectCell.appendChild(document.createTextNode(' '));
+          subjectCell.appendChild(make('span', {
+            className: 'muted-inline',
+            text: '另 ' + Object.keys(u.subjectByClassroom).length + ' 个班不同'
+          }));
+        }
+      } else if (hasPerClassroomSubject) {
+        subjectCell.appendChild(make('span', { className: 'muted-inline', text: '按班级指定' }));
+      } else {
+        subjectCell.appendChild(document.createTextNode('—'));
+      }
 
-      const subjectAction = u.isAdmin ? '' :
-        '<button class="outlined small" data-action="subject"' +
-          ' data-id="' + escapeAttr(u.id) + '"' +
-          ' data-name="' + escapeAttr(u.displayName) + '">改科目</button>';
+      const subjectAction = u.isAdmin ? null : make('button', {
+        className: 'outlined small',
+        text: '改科目',
+        attrs: { 'data-action': 'subject', 'data-id': u.id, 'data-name': u.displayName }
+      });
 
       // 角色只决定"有没有资格当班主任"，具体管哪几个班记在班级授权上
       //（见「班级授权」页，或授权时勾的那个「设为该班的班主任」）。
@@ -1602,32 +1840,54 @@ async function loadUsers() {
 
       // 内置管理员一律显示"管理员"：它在服务器那边报上来的角色是"班主任"
       //（管理员之上没有更高的角色了），照搬会让人以为它只是个班主任。
-      const roleText = u.isAdmin
-        ? '<span class="chip info">管理员</span>'
-        : (isHeadTeacher ? '<span class="chip">班主任</span>' : '教师');
+      const roleCell = make('td');
+      if (u.isAdmin) {
+        roleCell.appendChild(make('span', { className: 'chip info', text: '管理员' }));
+      } else if (isHeadTeacher) {
+        roleCell.appendChild(make('span', { className: 'chip', text: '班主任' }));
+      } else {
+        roleCell.appendChild(document.createTextNode('教师'));
+      }
 
       // 一个按钮来回切，而不是下拉：取值只有两个，下拉要先展开再选，反而多一步
-      const roleAction = u.isAdmin ? '' :
-        '<button class="outlined small" data-action="user-role"' +
-          ' data-id="' + escapeAttr(u.id) + '"' +
-          ' data-name="' + escapeAttr(u.displayName) + '"' +
-          ' data-role="' + escapeAttr(isHeadTeacher ? 'teacher' : 'headTeacher') + '">' +
-          (isHeadTeacher ? '改为教师' : '设为班主任') + '</button>';
+      const roleAction = u.isAdmin ? null : make('button', {
+        className: 'outlined small',
+        text: isHeadTeacher ? '改为教师' : '设为班主任',
+        attrs: {
+          'data-action': 'user-role',
+          'data-id': u.id,
+          'data-name': u.displayName,
+          'data-role': isHeadTeacher ? 'teacher' : 'headTeacher'
+        }
+      });
 
-      return '<tr>' +
-        '<td>' + escapeHtml(u.displayName) +
-          (u.isAdmin ? ' <span class="chip info">内置管理员</span>' : '') + '</td>' +
-        '<td>' + subjectText + '</td>' +
-        '<td>' + roleText + '</td>' +
-        '<td class="mono">' + (u.username ? escapeHtml(u.username) : '—') + '</td>' +
-        '<td class="mono">' + (u.email ? escapeHtml(u.email) : '—') + '</td>' +
-        '<td>' + status + '</td>' +
-        '<td>' + (u.isAdmin ? '—' : fmtTime(u.createdAt)) + '</td>' +
-        '<td>' + fmtTime(u.lastLoginAt) + '</td>' +
-        '<td class="cell-actions">' + rowActions + subjectAction + roleAction + '</td>' +
-      '</tr>';
-    }).join('') +
-    '</tbody></table>';
+      const nameCell = make('td');
+      nameCell.appendChild(document.createTextNode(u.displayName));
+      if (u.isAdmin) {
+        nameCell.appendChild(document.createTextNode(' '));
+        nameCell.appendChild(make('span', { className: 'chip info', text: '内置管理员' }));
+      }
+
+      const actionCell = make('td', { className: 'cell-actions' });
+      for (const action of [...rowActions, subjectAction, roleAction]) {
+        if (action) actionCell.appendChild(action);
+      }
+
+      tbody.appendChild(make('tr', {}, [
+        nameCell,
+        subjectCell,
+        roleCell,
+        make('td', { className: 'mono', text: u.username || '—' }),
+        make('td', { className: 'mono', text: u.email || '—' }),
+        make('td', {}, [status]),
+        make('td', { text: u.isAdmin ? '—' : fmtTime(u.createdAt) }),
+        make('td', { text: fmtTime(u.lastLoginAt) }),
+        actionCell
+      ]));
+  }
+  table.appendChild(tbody);
+  clearNode(host);
+  host.appendChild(table);
 }
 
 async function toggleDisabled(id, disabled) {
@@ -1670,32 +1930,59 @@ async function loadBindings() {
   const host = document.getElementById('bindingList');
 
   if (!list || list.length === 0) {
-    host.innerHTML = '<div class="empty">还没有授权记录。到「教室」页点「授权给老师」即可指派。' +
-      '（内置管理员默认对所有班级可用，不需要授权。）</div>';
+    clearNode(host);
+    host.appendChild(make('div', {
+      className: 'empty',
+      text: '还没有授权记录。到「教室」页点「授权给老师」即可指派。' +
+        '（内置管理员默认对所有班级可用，不需要授权。）'
+    }));
     return;
   }
 
-  host.innerHTML =
-    '<table><thead><tr>' +
-    '<th>老师</th><th>班级</th><th>授权人</th><th>授权时间</th><th></th>' +
-    '</tr></thead><tbody>' +
-    list.map(b =>
-      '<tr>' +
-      // 班主任那一条带徽标：它会多给这位老师两项能力（管这个班的权限、
-      // 传这个班全班统一使用的名单），列表里看不出来的话就成了一条隐形的权限
-      '<td>' + escapeHtml(b.userDisplayName) +
-        (b.asHeadTeacher ? ' <span class="chip info">班主任</span>' : '') + '</td>' +
-      '<td>' + escapeHtml(b.classroomName) + '</td>' +
-      '<td>' + escapeHtml(b.grantedBy) + '</td>' +
-      '<td>' + fmtTime(b.grantedAt) + '</td>' +
-      '<td class="cell-actions-plain"><button class="outlined small" data-action="revoke"' +
-        ' data-user-id="' + escapeAttr(b.userId) + '"' +
-        ' data-uuid="' + escapeAttr(b.uuid) + '"' +
-        ' data-user-name="' + escapeAttr(b.userDisplayName) + '"' +
-        ' data-classroom-name="' + escapeAttr(b.classroomName) + '">取消授权</button></td>' +
-      '</tr>'
-    ).join('') +
-    '</tbody></table>';
+  const table = make('table', {}, [
+    make('thead', {}, [
+      make('tr', {}, [
+        make('th', { text: '老师' }),
+        make('th', { text: '班级' }),
+        make('th', { text: '授权人' }),
+        make('th', { text: '授权时间' }),
+        make('th')
+      ])
+    ])
+  ]);
+  const tbody = make('tbody');
+  for (const b of list) {
+    // 班主任那一条带徽标：它会多给这位老师两项能力（管这个班的权限、
+    // 传这个班全班统一使用的名单），列表里看不出来的话就成了一条隐形的权限
+    const teacherCell = make('td');
+    teacherCell.appendChild(document.createTextNode(b.userDisplayName));
+    if (b.asHeadTeacher) {
+      teacherCell.appendChild(document.createTextNode(' '));
+      teacherCell.appendChild(make('span', { className: 'chip info', text: '班主任' }));
+    }
+    tbody.appendChild(make('tr', {}, [
+      teacherCell,
+      make('td', { text: b.classroomName }),
+      make('td', { text: b.grantedBy }),
+      make('td', { text: fmtTime(b.grantedAt) }),
+      make('td', { className: 'cell-actions-plain' }, [
+        make('button', {
+          className: 'outlined small',
+          text: '取消授权',
+          attrs: {
+            'data-action': 'revoke',
+            'data-user-id': b.userId,
+            'data-uuid': b.uuid,
+            'data-user-name': b.userDisplayName,
+            'data-classroom-name': b.classroomName
+          }
+        })
+      ])
+    ]));
+  }
+  table.appendChild(tbody);
+  clearNode(host);
+  host.appendChild(table);
 }
 
 let grantTarget = null;
@@ -1710,15 +1997,20 @@ function openGrant(uuid, name) {
   // 管理员默认就对所有班级可用，把它列进"授权给谁"只会误导人
   const candidates = (cachedUsers || []).filter(u => !u.isAdmin);
 
+  clearNode(select);
   if (candidates.length === 0) {
-    select.innerHTML = '<option value="">（还没有老师注册账号）</option>';
+    select.appendChild(make('option', { text: '（还没有老师注册账号）', attrs: { value: '' } }));
   } else {
-    select.innerHTML = candidates.map(u =>
-      '<option value="' + u.id + '">' + escapeHtml(u.displayName) +
+    for (const u of candidates) {
+      const option = make('option', {
+        text: u.displayName +
       // 带上科目：同一所学校里重名的老师很常见，只列姓名容易授错人
-      (u.subject ? '（' + escapeHtml(u.subject) + '）' : '') +
-      (u.disabled ? '（已停用）' : '') + '</option>'
-    ).join('');
+          (u.subject ? '（' + u.subject + '）' : '') +
+          (u.disabled ? '（已停用）' : '')
+      });
+      option.value = u.id;
+      select.appendChild(option);
+    }
   }
 
   // 「设为该班的班主任」每次打开都清掉：上一次给别人勾的那个勾留在这里，
@@ -2044,21 +2336,35 @@ function openSubject(userId, name) {
   const host = document.getElementById('subjectClassrooms');
 
   if (rows.length === 0) {
-    host.innerHTML = '<p class="empty">这位老师还没有被授权的班级 —— 按班级的科目' +
-      '要等「教室」页把班级授权给他之后才有意义。没有单独指定的班级都用上面的默认科目。</p>';
+    clearNode(host);
+    host.appendChild(make('p', {
+      className: 'empty',
+      text: '这位老师还没有被授权的班级 —— 按班级的科目' +
+        '要等「教室」页把班级授权给他之后才有意义。没有单独指定的班级都用上面的默认科目。'
+    }));
   } else {
-    host.innerHTML = rows.map(row => {
+    clearNode(host);
+    for (const row of rows) {
       // 服务器存储时键的大小写按写入时的原样，比较要忽略大小写
       const key = Object.keys(byClassroom)
         .find(k => k.toLowerCase() === row.uuid.toLowerCase());
       const value = key ? byClassroom[key] : '';
 
-      return '<label for="subj-' + escapeAttr(row.uuid) + '">' + escapeHtml(row.name) + '</label>' +
-        '<input id="subj-' + escapeAttr(row.uuid) + '" type="text" autocomplete="off"' +
-        ' data-uuid="' + escapeAttr(row.uuid) + '"' +
-        ' placeholder="留空＝用上面的默认科目"' +
-        ' value="' + escapeAttr(value || '') + '">';
-    }).join('');
+      host.appendChild(make('label', {
+        text: row.name,
+        attrs: { for: 'subj-' + row.uuid }
+      }));
+      host.appendChild(make('input', {
+        attrs: {
+          id: 'subj-' + row.uuid,
+          type: 'text',
+          autocomplete: 'off',
+          'data-uuid': row.uuid,
+          placeholder: '留空＝用上面的默认科目',
+          value: value || ''
+        }
+      }));
+    }
   }
 
   setBanner('subjectError', '');
@@ -2139,41 +2445,13 @@ async function submitReset() {
   }
 }
 
-/* ---------- 转义 ----------
- *
- * 这里只负责一件事：把任意文本安全地放进 HTML 文本节点或属性值。
- *
- * 旧实现是 escapeHtml 之后再 .replace(/'/g, "\\'")，把内容塞进内联事件属性
- * （onclick 那类）里。那个做法有个致命缺口：反斜杠没被处理。
- * 教室名与老师显示名都能由匿名接口写入，构造 \');alert(1)// 会让转义产出
- * \\');alert(1)//，而在 JS 里 '\\' 是合法的"单个反斜杠"字符串，
- * 后面的 );alert(1);// 就自由了 —— 存储型 XSS，可直接读走管理员的令牌。
- *
- * 根因不是"转义函数写得不够好"，而是内联事件里本来就不该拼数据：
- * 那要求同时满足 HTML 属性和 JS 字符串两层转义，漏掉任何一层都完蛋。
- * 现在一律走 data-* 属性加事件委托（见下面的 click 分发），
- * 只剩 HTML 属性转义这一层，也就不可能漏。
- */
-
-function escapeHtml(text) {
-  return String(text == null ? '' : text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-// 属性值统一用双引号包裹，所以 & 和 " 是必须的；
-// 单引号与尖括号一并转掉，免得以后有人改成单引号包裹时又留下缺口。
-const escapeAttr = escapeHtml;
-
 /* ---------- 事件委托 ----------
  *
- * 页面里不再有任何内联 on* 属性。这么做有两个好处：
- *   1. 上面那条注入路径从根上消失 —— 数据只进属性，不进代码；
- *   2. CSP 可以收紧到 script-src 'self'。没有 nonce 时，内联脚本
- *      和内联事件处理器都会被浏览器拒绝，所以这一步也是 #33 的前提。
+ * 页面里不再有任何内联 on* 属性，也不再拼接 HTML 字符串：
+ * 动态文本一律用 textContent，属性一律用 setAttribute 写进 DOM，
+ * HTML 解析器不会接触服务器返回的数据。这么做也让 CSP 可以收紧到
+ * script-src 'self'：没有 nonce 时，内联脚本和内联事件处理器都会被
+ * 浏览器拒绝。
  *
  * 按钮只声明"做什么"以及需要的数据，由下面这一处分发。
  */
@@ -2279,6 +2557,10 @@ document.addEventListener('click', (event) => {
   // 名单那一块的班级选择框：换班就换名单（连带把上个班勾过的学生清掉）
   document.getElementById('rosterClassroom').addEventListener('change', e => {
     switchRosterClassroom(e.target.value);
+  });
+
+  document.getElementById('sentryTelemetry').addEventListener('change', e => {
+    saveTelemetrySetting(e.target.checked);
   });
 
   // 滚到回复面板就把它标成已读（点「全部标为已读」是另一条路，见 actions）

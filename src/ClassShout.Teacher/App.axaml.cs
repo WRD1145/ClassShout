@@ -39,13 +39,14 @@ public partial class App : Application
         // 明暗要在第一个窗口出现之前定下来，否则会先闪一下亮色。
         ClassShout.Design.Theming.Md3Appearance.ApplyThemeMode(this, appearance.Theme);
 
-        _viewModel = new TeacherShellViewModel();
+        var isDesktop = ApplicationLifetime is IClassicDesktopStyleApplicationLifetime;
+        _viewModel = new TeacherShellViewModel(desktopLayout: isDesktop);
 
         switch (ApplicationLifetime)
         {
             case IClassicDesktopStyleApplicationLifetime desktop:
                 _viewModel.Update.RequestShutdown = () => desktop.Shutdown();
-                // 桌面头：手机比例窗口，用于在 PC 上调试手机界面
+                // 桌面端使用与教室端一致的桌面布局（左侧导航 + 桌面窗口）。
                 desktop.MainWindow = new MainWindow { DataContext = _viewModel };
                 _viewModel.StartTeacherExtensions();
                 desktop.ShutdownRequested += (_, _) => DisposeViewModel();

@@ -81,6 +81,7 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
     private readonly HttpClient _http = TlsPolicy.CreateClient(TimeSpan.FromSeconds(60));
     private readonly ShoutQueue _shoutQueue = new();
     private readonly TeacherRelaySettings _relaySettings;
+    public bool IsDesktopLayout { get; }
 
     /// <summary>一次发给多个班级时用的发送器。它自己维护临时绑定，不占"当前绑定"那条连接。</summary>
     private readonly ClassroomBroadcaster _broadcaster;
@@ -90,9 +91,36 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
     private TeacherRelayClient? _relay;
     private CancellationTokenSource? _snackbarCts;
 
-    public TeacherShellViewModel()
+    public TeacherShellViewModel(bool desktopLayout = false)
     {
+        IsDesktopLayout = desktopLayout;
         _relaySettings = LocalSettings.LoadTeacher();
+
+        // 旧版本已有的账号/服务器配置不打断：只有真正还没有任何配置的新机器才弹首次引导。
+        var onboardingMigrated = false;
+        if (!_relaySettings.OnboardingCompleted
+            && (!string.IsNullOrWhiteSpace(_relaySettings.ServerUrl)
+                || !string.IsNullOrWhiteSpace(_relaySettings.DisplayName)
+                || !string.IsNullOrWhiteSpace(_relaySettings.AuthToken)
+                || _relaySettings.RecentClassrooms.Count > 0))
+        {
+            _relaySettings.OnboardingCompleted = true;
+            onboardingMigrated = true;
+        }
+
+        _isOnboardingVisible = !_relaySettings.OnboardingCompleted;
+        _telemetryEnabled = _relaySettings.TelemetryEnabled;
+        Telemetry.Apply(_telemetryEnabled, "teacher");
+        _localTeacherName = _relaySettings.LocalTeacherName ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(_registerDisplayName) && !string.IsNullOrWhiteSpace(_localTeacherName))
+        {
+            _registerDisplayName = _localTeacherName;
+        }
+
+        if (onboardingMigrated)
+        {
+            LocalSettings.SaveTeacher(_relaySettings);
+        }
 
         // 证书策略要在任何一次网络请求之前生效：检查更新、登录、绑定都可能
         // 在界面刚出来时就被点到，而 OpenSSL/Windows 的握手只看当前这个开关。
@@ -149,7 +177,7 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
         _transport.TextSending += message => Post(() => TrackDelivery(message));
         _transport.DeliveryFailed += (id, reason) => Post(() => ApplyDelivery(id, DeliveryStages.Failed, null, reason));
 
-        TeacherName = TeacherPlatform.DeviceName;
+        TeacherName = string.IsNullOrWhiteSpace(_localTeacherName) ? TeacherPlatform.DeviceName : _localTeacherName;
 
         _account = new AccountClient(_http, _relaySettings);
 
@@ -234,6 +262,110 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
         // 发现的细节写进"跟踪"档：扫不到教室时，这几行会说明探测发给了哪几个地址、
         // 哪个地址发失败、有没有回包 —— 否则界面上只剩"没有发现教室端"这一句。
         _discovery.LogTrace = message => Post(() => AddLog(AppLogLevel.Trace, $"发现：{message}"));
+    }
+
+    private string _localTeacherName = string.Empty;
+
+    /// <summary>
+    /// 本机设置的教师名称。登录账号后喊话来源仍以账号姓名为准；
+    /// 未登录走局域网直连时用它。
+    /// </summary>
+    public string LocalTeacherName
+    {
+        get => _localTeacherName;
+        set
+        {
+            var trimmed = (value ?? string.Empty).Trim();
+            if (!SetProperty(ref _localTeacherName, trimmed))
+            {
+                return;
+            }
+
+            _relaySettings.LocalTeacherName = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+            LocalSettings.SaveTeacher(_relaySettings);
+
+            if (!IsSignedIn)
+            {
+                TeacherName = string.IsNullOrWhiteSpace(trimmed) ? TeacherPlatform.DeviceName : trimmed;
+                if (Text is not null)
+                {
+                    Text.TeacherName = TeacherName;
+                }
+            }
+        }
+    }
+
+    [ObservableProperty]
+    private bool _isOnboardingVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOnboardingError))]
+    private string? _onboardingError;
+
+    [ObservableProperty]
+    private bool _telemetryEnabled;
+
+    public bool HasOnboardingError => !string.IsNullOrWhiteSpace(OnboardingError);
+
+    partial void OnTelemetryEnabledChanged(bool value)
+    {
+        _relaySettings.TelemetryEnabled = value;
+        LocalSettings.SaveTeacher(_relaySettings);
+        Telemetry.Apply(value, "teacher");
+        AddLog(value ? "已启用 Sentry 遥测。" : "已关闭 Sentry 遥测。");
+    }
+
+    /// <summary>首次配置引导的“完成”动作：校验并保存教师名、中继地址与遥测开关。</summary>
+    [RelayCommand]
+    private async Task CompleteOnboardingAsync()
+    {
+        OnboardingError = null;
+
+        var name = LocalTeacherName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            OnboardingError = "请填写教师名称。";
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ServerUrl))
+        {
+            if (!TryNormalizeServerUrl(ServerUrl, out var normalized, out var urlError))
+            {
+                OnboardingError = urlError;
+                return;
+            }
+
+            ServerUrl = normalized;
+            PersistServerUrl(normalized);
+        }
+
+        LocalTeacherName = name;
+        _relaySettings.TelemetryEnabled = TelemetryEnabled;
+        _relaySettings.OnboardingCompleted = true;
+
+        if (!LocalSettings.SaveTeacher(_relaySettings))
+        {
+            OnboardingError = "配置保存失败，请检查磁盘空间与文件权限后重试。";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(RegisterDisplayName))
+        {
+            RegisterDisplayName = name;
+        }
+
+        if (!IsSignedIn && Text is not null)
+        {
+            TeacherName = name;
+            Text.TeacherName = name;
+        }
+
+        // 科目一并落盘：未登录时只存本机，已登录时同步到账号。
+        await SaveSubjectsAsync().ConfigureAwait(true);
+
+        IsOnboardingVisible = false;
+        AddLog("首次配置完成，之后可在设置里修改。");
     }
 
     public TextShoutViewModel Text { get; }
@@ -2370,7 +2502,9 @@ public partial class TeacherShellViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(SavedClassroomsHint));
 
         // 已登录就用账号里的姓名；未登录回退到设备名，保证局域网直连仍可用
-        TeacherName = IsSignedIn ? SignedInName : TeacherPlatform.DeviceName;
+        TeacherName = IsSignedIn
+            ? SignedInName
+            : (string.IsNullOrWhiteSpace(_localTeacherName) ? TeacherPlatform.DeviceName : _localTeacherName);
         Text.TeacherName = TeacherName;
 
         // 科目也跟着账号走：换台手机登录，之前填过的科目要自己回来

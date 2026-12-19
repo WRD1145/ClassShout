@@ -287,6 +287,9 @@ internal static partial class Program
         // ---------- 3e. 教室端的设置锁 ----------
         AssertSettingsLock();
 
+        // ---------- 3e2. 首次配置引导与 Sentry 遥测默认值 ----------
+        AssertOnboardingSettings();
+
         // ---------- 3f. 语音转文字客户端 ----------
         await AssertSttClientAsync();
 
@@ -631,7 +634,8 @@ internal static partial class Program
         var account = new AccountClient(http, teacherSettings);
 
         var accountName = "e2e" + Guid.NewGuid().ToString("N")[..8];
-        const string accountPassword = "e2e-pass-1234";
+        // 每次运行随机生成，测试之间互不影响，也不在源码里留下固定口令。
+        var accountPassword = Guid.NewGuid().ToString("N");
 
         var (regOk, regError) = await account.RegisterAsync(accountName, null, "张老师", accountPassword, subject: "数学");
         Check("用户名注册成功", regOk, regError ?? $"用户名={accountName}");
@@ -2197,7 +2201,7 @@ internal static partial class Program
             consoleHttp.DefaultRequestHeaders.TryAddWithoutValidation(RelayPaths.AuthTokenHeader, adminToken);
 
             var headName = "head" + Guid.NewGuid().ToString("N")[..8];
-            const string headPassword = "head-pass-1234";
+            var headPassword = Guid.NewGuid().ToString("N");
 
             var headRegister = await consoleHttp.PostAsJsonAsync($"{root}{RelayPaths.AuthRegister}",
                 new RegisterRequest(headName, null, "李班主任", headPassword, "语文"), JsonOptions);
@@ -5423,6 +5427,24 @@ internal static partial class Program
             Check("教室回复：留下的是最新的那 50 条（最旧的被挤掉）",
                 shell.Replies[0].Text == "第 59 条" && shell.Replies[^1].Text == "第 10 条",
                 $"{shell.Replies[0].Text} … {shell.Replies[^1].Text}");
+
+            // 首次配置引导：新装机器必须显示；完成后教师名、所教科目要能落盘。
+            Check("首次启动时显示配置引导", shell.IsOnboardingVisible, $"IsOnboardingVisible={shell.IsOnboardingVisible}");
+
+            shell.LocalTeacherName = "测试老师";
+            shell.DefaultSubject = "数学";
+            shell.CompleteOnboardingCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+
+            var onboardingSaved = LocalSettings.LoadTeacher();
+            Check("完成首次引导后不再显示", !shell.IsOnboardingVisible && onboardingSaved.OnboardingCompleted,
+                $"界面={shell.IsOnboardingVisible}，落盘={onboardingSaved.OnboardingCompleted}");
+            Check("首次引导保存教师名称", onboardingSaved.LocalTeacherName == "测试老师",
+                onboardingSaved.LocalTeacherName ?? "（空）");
+            Check("首次引导保存所教科目", onboardingSaved.Subject == "数学",
+                onboardingSaved.Subject ?? "（空）");
+            Check("未登录时喊话来源用科目＋本机姓名",
+                onboardingSaved.ShoutNameFor(null) == "数学测试老师",
+                onboardingSaved.ShoutNameFor(null));
         }
         finally
         {
@@ -6503,6 +6525,44 @@ internal static partial class Program
     /// 会临时改写本机的 settings-lock.json，所以先把原文件收好、跑完还回去 ——
     /// 端到端工具跑在开发机上，不能把使用者自己设的 PIN 弄丢。
     /// </summary>
+    /// <summary>
+    /// 首次配置引导与遥测开关的默认值。
+    ///
+    /// 遥测必须默认关闭，引导完成标记必须默认未完成：这两项任何一个反了，
+    /// 用户会在未同意的情况下被发送遥测，或者永远看不到配置引导。
+    /// </summary>
+    private static void AssertOnboardingSettings()
+    {
+        var classroom = new ClassroomRelaySettings();
+        var teacher = new TeacherRelaySettings();
+
+        Check("遥测默认关闭（教室端）", !classroom.TelemetryEnabled, classroom.TelemetryEnabled ? "默认开启" : "默认关闭");
+        Check("遥测默认关闭（教师端）", !teacher.TelemetryEnabled, teacher.TelemetryEnabled ? "默认开启" : "默认关闭");
+        Check("首次配置引导默认未完成",
+            !classroom.OnboardingCompleted && !teacher.OnboardingCompleted,
+            $"教室端={classroom.OnboardingCompleted}，教师端={teacher.OnboardingCompleted}");
+
+        var named = new TeacherRelaySettings { LocalTeacherName = "张老师" };
+        Check("未登录时局域网喊话来源使用本机教师名称",
+            named.ShoutNameFor(null) == "张老师",
+            named.ShoutNameFor(null));
+
+        var accountName = new TeacherRelaySettings { DisplayName = "李老师", LocalTeacherName = "张老师" };
+        Check("已登录时喊话来源优先使用账号姓名",
+            accountName.ShoutNameFor(null) == "李老师",
+            accountName.ShoutNameFor(null));
+
+        var json = JsonSerializer.Serialize(new ClassroomRelaySettings
+        {
+            TelemetryEnabled = true,
+            OnboardingCompleted = true,
+        });
+        var back = JsonSerializer.Deserialize<ClassroomRelaySettings>(json)!;
+        Check("遥测开关与引导完成标记能落盘再读回",
+            back.TelemetryEnabled && back.OnboardingCompleted,
+            $"遥测={back.TelemetryEnabled}，引导={back.OnboardingCompleted}");
+    }
+
     private static void AssertSettingsLock()
     {
         var path = Path.Combine(LocalSettings.Directory, "settings-lock.json");
@@ -6982,4 +7042,3 @@ internal sealed record ClassroomRosterPutResult(
 
 /// <summary>班主任给自己管的班授权某位老师的返回：<c>{ok, already, message}</c>。</summary>
 internal sealed record HeadTeacherGrantResult(bool Ok, bool Already, string? Message, string? Error = null);
-

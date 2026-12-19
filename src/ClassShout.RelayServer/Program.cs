@@ -1,10 +1,14 @@
 using System.Reflection;
+using System.Globalization;
 using System.Threading.RateLimiting;
 using ClassShout.Core.Audio;
 using ClassShout.Core.Protocol;
 using ClassShout.Core.Remote;
 using ClassShout.RelayServer;
 using Microsoft.AspNetCore.Mvc;
+using Sentry;
+using Sentry.Extensibility;
+using Sentry.Extensions.Logging;
 
 // ============================================================================
 //  ClassShout 跨局域网中继服务器
@@ -20,7 +24,81 @@ using Microsoft.AspNetCore.Mvc;
 //  详见 README 的「为什么不是真正的 Webhook」。
 // ============================================================================
 
+// 服务器配置（管理员账号）单独一个文件：它的敏感级别与生命周期都和业务数据不同，
+// 而运维最常做的事就是"翻出管理员口令"，让它有一个固定且好找的位置。
+var configPath = Environment.GetEnvironmentVariable("CLASSSHOUT_CONFIG")
+                 ?? Path.Combine(AppContext.BaseDirectory, "relay-config.json");
+
+// 首次运行且当前是交互式终端时，先跑一轮配置引导（管理员账号 + Sentry 遥测开关）。
+// 服务方式启动（输入输出被重定向）时跳过，保持原有的自动生成行为。
+ServerFirstRunSetup.TryRun(configPath);
+ServerTelemetry.Enabled = ServerConfig.TryReadTelemetryEnabled(configPath);
+
 var builder = WebApplication.CreateBuilder(args);
+
+// ======================== 错误监控 ========================
+//
+// SDK 始终带着 DSN 初始化，但是否真正发送由 ServerTelemetry.Enabled 控制：
+// 首次配置引导或控制台里关闭时，所有 BeforeSend 回调都会丢弃事件，不会发送数据。
+var sentryDsn = Telemetry.ResolveDsn();
+if (!string.IsNullOrWhiteSpace(sentryDsn))
+{
+    builder.UseSentry(options =>
+    {
+        options.Dsn = sentryDsn;
+
+        // SENTRY_ENVIRONMENT / SENTRY_RELEASE 由 SDK 自己读取；采样率可由运维用
+        // SENTRY_TRACES_SAMPLE_RATE 覆盖，否则 Development 全采、其他环境 0.1。
+        options.TracesSampleRate = ResolveTraceSampleRate(builder.Environment.IsDevelopment());
+        options.EnableLogs = true;
+        options.SendDefaultPii = false;
+        options.MaxRequestBodySize = RequestSize.None;
+        options.MinimumBreadcrumbLevel = LogLevel.Warning;
+        options.MinimumEventLevel = LogLevel.Error;
+        options.AutoSessionTracking = false;
+        options.SendClientReports = false;
+
+        // 管理员首次启动口令会出现在 ServerConfig 的启动横幅里；那份日志只留本机，
+        // 绝不转发到第三方。其他包含凭据字样的日志也在发送前被丢弃。
+        options.AddLogEntryFilter((category, _, _, _) =>
+            category.StartsWith("ClassShout.RelayServer.ServerConfig", StringComparison.Ordinal));
+
+        // 请求头/URL 里带着登录令牌与教室凭据；错误与事务只保留堆栈与路由信息。
+        options.SetBeforeSend((@event, _) =>
+        {
+            if (!ServerTelemetry.Enabled)
+            {
+                return null!;
+            }
+
+            @event.Request = null!;
+            @event.User = null!;
+            return @event;
+        });
+        options.SetBeforeSendTransaction((transaction, _) =>
+        {
+            if (!ServerTelemetry.Enabled)
+            {
+                return null!;
+            }
+
+            transaction.Request = null!;
+            transaction.User = null!;
+            return transaction;
+        });
+
+        // 结构化日志只发送错误级，并丢弃任何看起来带凭据的条目。
+        options.SetBeforeSendLog(static log =>
+        {
+            if (!ServerTelemetry.Enabled || log.Level < SentryLogLevel.Error || IsSensitiveSentryLog(log))
+            {
+                return null!;
+            }
+
+            return log;
+        });
+    });
+}
 
 var statePath = Environment.GetEnvironmentVariable("CLASSSHOUT_RELAY_STATE")
                 ?? Path.Combine(AppContext.BaseDirectory, "relay-state.json");
@@ -29,11 +107,6 @@ var statePath = Environment.GetEnvironmentVariable("CLASSSHOUT_RELAY_STATE")
 // 混在一起会让"只想重置某个教室"变成一件危险的事。
 var userStatePath = Environment.GetEnvironmentVariable("CLASSSHOUT_USER_STATE")
                     ?? Path.Combine(AppContext.BaseDirectory, "relay-users.json");
-
-// 服务器配置（管理员账号）单独一个文件：它的敏感级别与生命周期都和业务数据不同，
-// 而运维最常做的事就是"翻出管理员口令"，让它有一个固定且好找的位置。
-var configPath = Environment.GetEnvironmentVariable("CLASSSHOUT_CONFIG")
-                 ?? Path.Combine(AppContext.BaseDirectory, "relay-config.json");
 
 // 班级授权表：管理员在控制台上指派的"哪位老师可以用哪个班"
 var bindingStatePath = Environment.GetEnvironmentVariable("CLASSSHOUT_BINDING_STATE")
@@ -197,6 +270,9 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     logger.LogError(string.Empty);
     return StatePreflight.ConfigErrorExitCode;
 }
+
+// 以刚载入/生成的配置为准（首次运行的非交互式启动会在这里落成默认关闭）。
+ServerTelemetry.Enabled = config.TelemetryEnabled;
 
 /// <summary>长轮询单次等待上限。太短会空转费流量，太长则断线发现变慢。</summary>
 var pollTimeout = TimeSpan.FromSeconds(25);
@@ -2930,6 +3006,38 @@ app.MapPost("/api/console/password", (
     return Results.Ok(new { ok = true, message = $"已重置「{target?.DisplayName}」的口令。" });
 });
 
+/// <summary>读取 Sentry 遥测开关。</summary>
+app.MapGet("/api/console/telemetry", ([FromHeader(Name = RelayPaths.AuthTokenHeader)] string? authToken) =>
+{
+    if (!userSessions.IsAdminSession(authToken))
+    {
+        return Results.Unauthorized();
+    }
+
+    return Results.Ok(new { enabled = config.TelemetryEnabled });
+});
+
+/// <summary>修改 Sentry 遥测开关，立即生效并落盘。</summary>
+app.MapPost("/api/console/telemetry", (
+    TelemetrySettingRequest request,
+    [FromHeader(Name = RelayPaths.AuthTokenHeader)] string? authToken) =>
+{
+    if (!userSessions.IsAdminSession(authToken))
+    {
+        return Results.Unauthorized();
+    }
+
+    if (!config.UpdateTelemetry(request.Enabled, logger))
+    {
+        return Results.Json(
+            new { error = "遥测设置未能写入磁盘，本次修改已放弃。" },
+            statusCode: StatusCodes.Status500InternalServerError);
+    }
+
+    ServerTelemetry.Enabled = request.Enabled;
+    return Results.Ok(new { ok = true, enabled = request.Enabled });
+});
+
 logger.LogWarning("管理控制台已就绪：http://<服务器地址>{Port}/  账号 {Admin}（口令见配置文件 {Path}）",
     Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "8080",
     config.AdminUsername,
@@ -3020,3 +3128,52 @@ UserProfileDto ToDto(UserProfile profile)
 UserProfileDto ToAdminDto()
     => new(AdminUserId, config.AdminUsername, null, "管理员", config.AdminPasswordGeneratedAt, null, false, true,
         Role: UserRoles.HeadTeacher);
+
+/// <summary>要发给 Sentry 的日志里是否可能带有凭据（模板、正文或参数名/值）。</summary>
+static bool IsSensitiveSentryLog(SentryLog log)
+{
+    if (ContainsSensitiveMarker(log.Template) || ContainsSensitiveMarker(log.Message))
+    {
+        return true;
+    }
+
+    foreach (var parameter in log.Parameters)
+    {
+        if (ContainsSensitiveMarker(parameter.Key)
+            || ContainsSensitiveMarker(parameter.Value?.ToString()))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool ContainsSensitiveMarker(string? value)
+{
+    if (string.IsNullOrEmpty(value))
+    {
+        return false;
+    }
+
+    return value.Contains("口令", StringComparison.Ordinal)
+           || value.Contains("密码", StringComparison.Ordinal)
+           || value.Contains("password", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("passwd", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("secret", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("token", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("api_key", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("api key", StringComparison.OrdinalIgnoreCase);
+}
+
+static double ResolveTraceSampleRate(bool isDevelopment)
+{
+    var configured = Environment.GetEnvironmentVariable("SENTRY_TRACES_SAMPLE_RATE");
+    if (double.TryParse(configured, NumberStyles.Float, CultureInfo.InvariantCulture, out var rate)
+        && rate is >= 0 and <= 1)
+    {
+        return rate;
+    }
+
+    return isDevelopment ? 1.0 : 0.1;
+}
